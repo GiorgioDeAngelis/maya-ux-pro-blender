@@ -114,6 +114,77 @@ class VIEW3D_MT_maya_object_history(bpy.types.Menu):
         layout.operator("maya_ux.reset_transforms", text="Reset Transforms", icon="LOOP_BACK").channel = "ALL"
 
 
+class VIEW3D_MT_maya_booleans(bpy.types.Menu):
+    """Maya Booleans submenu (Union / Difference / Intersection)."""
+
+    bl_idname = "VIEW3D_MT_maya_booleans"
+    bl_label = "Booleans"
+
+    def draw(self, context):
+        layout = self.layout
+        layout.operator("maya_ux.boolean_op", text="Union", icon="MOD_BOOLEAN").operation = "UNION"
+        layout.operator("maya_ux.boolean_op", text="Difference", icon="MOD_BOOLEAN").operation = "DIFFERENCE"
+        layout.operator("maya_ux.boolean_op", text="Intersection", icon="MOD_BOOLEAN").operation = "INTERSECT"
+
+
+class VIEW3D_MT_maya_uv_mapping(bpy.types.Menu):
+    """Maya UV Mapping submenu."""
+
+    bl_idname = "VIEW3D_MT_maya_uv_mapping"
+    bl_label = "UV Mapping"
+
+    def draw(self, context):
+        layout = self.layout
+        layout.operator("maya_ux.uv_mapping", text="Automatic (Smart UV)", icon="UV_ISLANDSEL").method = "SMART"
+        layout.operator("maya_ux.uv_mapping", text="Planar (From View)", icon="UV_FACESEL").method = "PLANAR"
+        layout.operator("maya_ux.uv_mapping", text="Box / Cube", icon="MESH_CUBE").method = "CUBE"
+        layout.operator("maya_ux.uv_mapping", text="Cylindrical", icon="MESH_CYLINDER").method = "CYLINDER"
+        layout.operator("maya_ux.uv_mapping", text="Spherical", icon="MESH_UVSPHERE").method = "SPHERE"
+
+
+class VIEW3D_MT_maya_curve_mesh(bpy.types.Menu):
+    """Maya Curve on Mesh projection & splitting submenu."""
+
+    bl_idname = "VIEW3D_MT_maya_curve_mesh"
+    bl_label = "Curve on Mesh"
+
+    def draw(self, context):
+        layout = self.layout
+        layout.operator("maya_ux.project_curve_on_mesh", text="Project Curve on Mesh", icon="CURVE_BEZCURVE")
+        layout.operator("maya_ux.split_mesh_with_curve", text="Split Mesh with Curve", icon="MOD_EDGESPLIT")
+
+
+class VIEW3D_MT_maya_poly_display(bpy.types.Menu):
+    """Maya Polygon Display viewport toggles submenu."""
+
+    bl_idname = "VIEW3D_MT_maya_poly_display"
+    bl_label = "Polygon Display"
+
+    def draw(self, context):
+        from .preferences import get_prefs
+
+        layout = self.layout
+        space = getattr(context, "space_data", None)
+        prefs = get_prefs(context)
+
+        if space is not None and getattr(space, "type", "") == "VIEW_3D":
+            layout.prop(space.shading, "show_backface_culling", text="Backface Culling")
+            layout.prop(space.overlay, "show_face_orientation", text="Face Orientation")
+            layout.prop(space.overlay, "show_face_normals", text="Face Normals")
+            layout.prop(space.overlay, "show_vertex_normals", text="Vertex Normals")
+            layout.separator()
+            layout.prop(space.overlay, "show_face_center", text="Face Centers")
+            layout.prop(space.overlay, "show_edge_crease", text="Crease Edges")
+            layout.prop(space.overlay, "show_edge_sharp", text="Sharp Edges")
+            layout.prop(space.overlay, "show_edge_seams", text="UV Seams")
+            layout.separator()
+            layout.prop(prefs, "maya_selected_wireframe", text="Selection Wireframe (Maya)")
+            layout.prop(space.overlay, "show_wireframes", text="Wireframe on Shaded (All)")
+        else:
+            layout.prop(prefs, "maya_selected_wireframe", text="Selection Wireframe (Maya)")
+            layout.operator("maya_ux.toggle_wireframe_on_shaded", text="Wireframe on Shaded", icon="SHADING_WIRE")
+
+
 class VIEW3D_MT_maya_modeling_pie(bpy.types.Menu):
     """Maya Shift+RMB 3-Context Modeling Marking Menu (Edit Mesh / Object Mesh / Empty Scene)."""
 
@@ -129,24 +200,27 @@ class VIEW3D_MT_maya_modeling_pie(bpy.types.Menu):
             pie.operator("maya_ux.maya_extrude", text="Extrude (Maya)", icon="FACESEL")
 
             col = pie.column()
+            col.ui_units_x = 15.0
             col.operator("maya_ux.target_weld", text="Target Weld", icon="AUTOMERGE_ON")
             col.separator()
-            box = col.box().column(align=True)
-            r1 = box.row(align=True)
-            r1.operator("maya_ux.add_divisions", text="Add Divisions", icon="MESH_GRID")
-            r1.operator("maya_ux.smooth_mesh", text="Smooth", icon="MOD_SUBSURF")
-            r2 = box.row(align=True)
-            r2.operator("maya_ux.offset_edge_loop", text="Offset Loop", icon="MOD_MULTIRES")
-            r2.operator("maya_ux.crease_tool", text="Crease Tool", icon="EDGESEL")
-            r3 = box.row(align=True)
-            r3.operator("maya_ux.fill_holes", text="Fill Holes", icon="MESH_CIRCLE")
-            r3.operator("maya_ux.append_polygon", text="Append Poly", icon="MOD_BUILD")
-            r4 = box.row(align=True)
-            r4.operator("maya_ux.triangulate_faces", text="Triangulate", icon="MOD_TRIANGULATE")
-            r4.operator("maya_ux.quadrangulate_faces", text="Quadrangulate", icon="MESH_PLANE")
-            r5 = box.row(align=True)
-            r5.operator("mesh.vertices_smooth", text="Smooth Verts", icon="MOD_SMOOTH")
-            r5.menu("VIEW3D_MT_maya_soften_harden", text="Soften/Harden", icon="SHADING_RENDERED")
+            sp = col.box().split(factor=0.5, align=True)
+            c1 = sp.column(align=True)
+            c2 = sp.column(align=True)
+            c1.operator("maya_ux.add_divisions", text="Add Divisions", icon="MESH_GRID")
+            c1.operator("maya_ux.offset_edge_loop", text="Offset Loop", icon="MOD_MULTIRES")
+            c1.operator("maya_ux.fill_holes", text="Fill Holes", icon="MESH_CIRCLE")
+            c1.operator("maya_ux.triangulate_faces", text="Triangulate", icon="MOD_TRIANGULATE")
+            c1.operator("mesh.vertices_smooth", text="Smooth Vertices", icon="MOD_SMOOTH")
+            c1.menu("VIEW3D_MT_maya_soften_harden", text="Soften/Harden", icon="SHADING_RENDERED")
+            c1.menu("VIEW3D_MT_maya_booleans", text="Booleans", icon="MOD_BOOLEAN")
+
+            c2.operator("maya_ux.smooth_mesh", text="Smooth", icon="MOD_SUBSURF")
+            c2.operator("maya_ux.crease_tool", text="Crease Tool", icon="EDGESEL")
+            c2.operator("maya_ux.append_polygon", text="Append Poly", icon="MOD_BUILD")
+            c2.operator("maya_ux.quadrangulate_faces", text="Quadrangulate", icon="MESH_PLANE")
+            c2.operator("maya_ux.cleanup_mesh", text="Cleanup...", icon="BRUSH_DATA")
+            c2.menu("VIEW3D_MT_maya_uv_mapping", text="Mapping (UV)", icon="UV")
+            c2.menu("VIEW3D_MT_maya_poly_display", text="Polygon Display", icon="HIDE_OFF")
 
             pie.operator("maya_ux.insert_edge_loop", text="Insert Edge Loop", icon="MOD_MULTIRES")
             pie.operator("maya_ux.multi_cut", text="Multi-Cut (Knife)", icon="SCULPTMODE_HLT")
@@ -161,34 +235,40 @@ class VIEW3D_MT_maya_modeling_pie(bpy.types.Menu):
         )
         if has_mesh:
             # Object Mode with Mesh selected: Polygon Tools Marking Menu
-            pie.operator("maya_ux.target_weld", text="Target Weld", icon="AUTOMERGE_ON")
+            pie.menu("VIEW3D_MT_maya_booleans", text="Booleans", icon="MOD_BOOLEAN")
             pie.operator("maya_ux.maya_extrude", text="Extrude (Maya)", icon="FACESEL")
 
             col = pie.column()
+            col.ui_units_x = 15.0
             rtop = col.row(align=True)
             rtop.operator("maya_ux.combine", text="Combine", icon="SELECT_EXTEND")
             rtop.operator("maya_ux.separate", text="Separate", icon="UNLINKED")
             col.separator()
-            box = col.box().column(align=True)
-            r1 = box.row(align=True)
-            r1.operator("maya_ux.add_divisions", text="Add Divisions", icon="MESH_GRID")
-            r1.operator("maya_ux.fill_holes", text="Fill Holes", icon="MESH_CIRCLE")
-            r2 = box.row(align=True)
-            r2.operator("maya_ux.triangulate_faces", text="Triangulate", icon="MOD_TRIANGULATE")
-            r2.operator("maya_ux.quadrangulate_faces", text="Quadrangulate", icon="MESH_PLANE")
-            r3 = box.row(align=True)
-            r3.operator("maya_ux.start_quad_draw", text="Quad Draw", icon="MOD_BUILD")
-            r3.operator("maya_ux.append_polygon", text="Append Poly", icon="FACESEL")
-            r4 = box.row(align=True)
-            r4.menu("VIEW3D_MT_maya_soften_harden", text="Soften/Harden", icon="SHADING_RENDERED")
-            r4.menu("VIEW3D_MT_maya_object_history", text="Freeze / History", icon="FREEZE")
-            r5 = box.row(align=True)
-            r5.menu("VIEW3D_MT_maya_primitives", text="Create Primitives", icon="MESH_CUBE")
+            sp = col.box().split(factor=0.5, align=True)
+            c1 = sp.column(align=True)
+            c2 = sp.column(align=True)
+            c1.operator("maya_ux.add_divisions", text="Add Divisions", icon="MESH_GRID")
+            c1.operator("maya_ux.fill_holes", text="Fill Holes", icon="MESH_CIRCLE")
+            c1.operator("maya_ux.triangulate_faces", text="Triangulate", icon="MOD_TRIANGULATE")
+            c1.operator("maya_ux.reduce_mesh", text="Reduce", icon="MOD_DECIM")
+            c1.operator("maya_ux.start_quad_draw", text="Quad Draw", icon="MOD_BUILD")
+            c1.menu("VIEW3D_MT_maya_soften_harden", text="Soften/Harden", icon="SHADING_RENDERED")
+            c1.menu("VIEW3D_MT_maya_curve_mesh", text="Curve on Mesh", icon="CURVE_BEZCURVE")
+            c1.menu("VIEW3D_MT_maya_object_history", text="Freeze / History", icon="FREEZE")
+
+            c2.operator("maya_ux.smooth_preview", text="Subdiv Proxy", icon="MOD_SUBSURF").level = 2
+            c2.operator("maya_ux.target_weld", text="Target Weld", icon="AUTOMERGE_ON")
+            c2.operator("maya_ux.quadrangulate_faces", text="Quadrangulate", icon="MESH_PLANE")
+            c2.operator("maya_ux.cleanup_mesh", text="Cleanup...", icon="BRUSH_DATA")
+            c2.operator("maya_ux.append_polygon", text="Append Poly", icon="FACESEL")
+            c2.menu("VIEW3D_MT_maya_uv_mapping", text="Mapping (UV)", icon="UV")
+            c2.menu("VIEW3D_MT_maya_poly_display", text="Polygon Display", icon="HIDE_OFF")
+            c2.menu("VIEW3D_MT_maya_primitives", text="Create Primitives", icon="MESH_CUBE")
 
             pie.operator("maya_ux.insert_edge_loop", text="Insert Edge Loop", icon="MOD_MULTIRES")
             pie.operator("maya_ux.multi_cut", text="Multi-Cut (Knife)", icon="SCULPTMODE_HLT")
             pie.operator("maya_ux.smooth_mesh", text="Smooth", icon="MOD_SUBSURF")
-            pie.operator("maya_ux.smooth_preview", text="Subdiv Proxy", icon="MOD_SUBSURF").level = 2
+            pie.operator("maya_ux.maya_mirror", text="Mirror", icon="MOD_MIRROR")
             pie.operator("maya_ux.sculpt_tool", text="Sculpt Tool", icon="SCULPTMODE_HLT")
         else:
             # Object Mode without Mesh selection: Maya Polygon Primitives creation
@@ -278,6 +358,10 @@ CLASSES = (
     VIEW3D_MT_maya_soften_harden,
     VIEW3D_MT_maya_primitives,
     VIEW3D_MT_maya_object_history,
+    VIEW3D_MT_maya_booleans,
+    VIEW3D_MT_maya_uv_mapping,
+    VIEW3D_MT_maya_curve_mesh,
+    VIEW3D_MT_maya_poly_display,
     VIEW3D_MT_maya_component_pie,
     VIEW3D_MT_maya_modeling_pie,
     VIEW3D_MT_maya_view_pie,

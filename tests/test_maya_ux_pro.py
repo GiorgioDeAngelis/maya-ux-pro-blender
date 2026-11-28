@@ -1433,6 +1433,9 @@ def test_maya_spacebar_and_hotbox():
         def box(self):
             return self
 
+        def split(self, factor=0.5, align=False):
+            return self
+
         def label(self, text="", icon="NONE"):
             if icon != "NONE":
                 assert icon in valid_icons, f"Invalid label icon: {icon}"
@@ -1447,6 +1450,12 @@ def test_maya_spacebar_and_hotbox():
             assert menu_cls is not None, f"Missing menu: {menu_id}"
             drawn_ops.append(f"MENU:{menu_id}")
             menu_cls.draw(SimpleNamespace(layout=self), bpy.context)
+
+        def prop(self, data, prop_name, text="", icon="NONE"):
+            if icon != "NONE":
+                assert icon in valid_icons, f"Invalid prop icon: {icon} on {prop_name}"
+            assert hasattr(data, prop_name), f"Missing property {prop_name} on {data}"
+            drawn_ops.append(f"PROP:{prop_name}")
 
         def operator(self, op_id, text="", icon="NONE"):
             if icon != "NONE":
@@ -1493,6 +1502,14 @@ def test_maya_spacebar_and_hotbox():
         "maya_ux.add_divisions",
         "maya_ux.soften_harden_edges",
         "maya_ux.append_polygon",
+        "maya_ux.maya_mirror",
+        "maya_ux.boolean_op",
+        "maya_ux.reduce_mesh",
+        "maya_ux.cleanup_mesh",
+        "maya_ux.uv_mapping",
+        "maya_ux.project_curve_on_mesh",
+        "maya_ux.split_mesh_with_curve",
+        "PROP:maya_selected_wireframe",
         "mesh.primitive_cube_add",
     ):
         assert expected in drawn_ops, f"Missing {expected} in Object Modeling Pie"
@@ -1520,6 +1537,10 @@ def test_maya_spacebar_and_hotbox():
         "maya_ux.triangulate_faces",
         "maya_ux.quadrangulate_faces",
         "maya_ux.soften_harden_edges",
+        "maya_ux.cleanup_mesh",
+        "maya_ux.uv_mapping",
+        "maya_ux.boolean_op",
+        "PROP:maya_selected_wireframe",
     ):
         assert expected in drawn_ops, f"Missing {expected} in Edit Modeling Pie"
     bpy.ops.object.mode_set(mode="OBJECT")
@@ -2455,6 +2476,90 @@ def test_maya_poly_tools_phase1():
     print("[PASS] maya_poly_tools_phase1")
 
 
+def test_maya_poly_tools_phase2():
+    # 1. Mirror (non-destructive by default, Apply Immediately optional)
+    cube = _reset_scene()
+    assert bpy.ops.maya_ux.maya_mirror(axis="X", use_bisect=True, use_clip=True) == {"FINISHED"}
+    m_mod = cube.modifiers.get("MayaMirror")
+    assert m_mod is not None and m_mod.type == "MIRROR"
+    assert m_mod.use_axis[0] is True and m_mod.use_bisect_axis[0] is True and m_mod.use_clip is True
+    assert bpy.ops.maya_ux.maya_mirror(axis="X", apply_modifier=True) == {"FINISHED"}
+    assert cube.modifiers.get("MayaMirror") is None
+
+    # 2. Booleans (non-destructive Difference by default + wireframe cutter, optional Apply)
+    base = _reset_scene()
+    bpy.ops.mesh.primitive_cube_add(location=(0.8, 0.0, 0.0))
+    cutter = bpy.context.active_object
+    base.select_set(True)
+    cutter.select_set(True)
+    bpy.context.view_layer.objects.active = base
+    assert bpy.ops.maya_ux.boolean_op(operation="DIFFERENCE") == {"FINISHED"}
+    b_mod = next((m for m in base.modifiers if m.type == "BOOLEAN"), None)
+    assert b_mod is not None and b_mod.object == cutter
+    assert cutter.display_type == "WIRE" and cutter.hide_render is True
+    assert bpy.ops.maya_ux.boolean_op(operation="DIFFERENCE", apply_modifier=True) == {"FINISHED"}
+
+    # 3. Reduce (non-destructive Decimate by default + Apply reduces poly count)
+    cube = _reset_scene()
+    assert bpy.ops.maya_ux.add_divisions(method="EXPONENTIAL", subdivide_mode="QUADS", divisions=2) == {"FINISHED"}
+    assert len(cube.data.polygons) == 96
+    assert bpy.ops.maya_ux.reduce_mesh(decimate_type="COLLAPSE", ratio=0.5) == {"FINISHED"}
+    d_mod = cube.modifiers.get("MayaReduce")
+    assert d_mod is not None and d_mod.type == "DECIMATE" and abs(d_mod.ratio - 0.5) < 1e-4
+    assert bpy.ops.maya_ux.reduce_mesh(decimate_type="COLLAPSE", ratio=0.5, apply_modifier=True) == {"FINISHED"}
+    assert len(cube.data.polygons) < 96 and cube.modifiers.get("MayaReduce") is None
+
+    # 4. UV Mapping (Smart, Cube, Cylinder, Sphere) in Object Mode & Edit Mode
+    cube = _reset_scene()
+    for method in ("SMART", "CUBE", "CYLINDER", "SPHERE"):
+        assert bpy.ops.maya_ux.uv_mapping(method=method) == {"FINISHED"}
+    assert len(cube.data.uv_layers) >= 1 and bpy.context.mode == "OBJECT"
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    assert bpy.ops.maya_ux.uv_mapping(method="CUBE") == {"FINISHED"}
+    assert bpy.context.mode == "EDIT_MESH"
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # 5. Cleanup (merge doubles + loose vert + triangulate n-gons)
+    cube = _reset_scene()
+    bm = bmesh.new()
+    bm.from_mesh(cube.data)
+    bm.verts.ensure_lookup_table()
+    # Add a duplicate overlapping vertex and a loose orphan vertex
+    bm.verts.new(bm.verts[0].co.copy())
+    bm.verts.new(Vector((5.0, 5.0, 5.0)))
+    bm.to_mesh(cube.data)
+    bm.free()
+    assert len(cube.data.vertices) == 10
+    assert bpy.ops.maya_ux.cleanup_mesh(
+        merge_by_distance=True,
+        delete_loose=True,
+        dissolve_degenerate=True,
+        triangulate_ngons=True,
+        recalc_normals=True,
+    ) == {"FINISHED"}
+    assert len(cube.data.vertices) == 8
+
+    # 6. Project Curve on Mesh (non-destructive Shrinkwrap) & Split Mesh poll check
+    cube = _reset_scene()
+    bpy.ops.curve.primitive_bezier_circle_add(location=(0.0, 0.0, 2.0))
+    curve = bpy.context.active_object
+    cube.select_set(True)
+    curve.select_set(True)
+    assert bpy.ops.maya_ux.split_mesh_with_curve.poll() is True
+    assert bpy.ops.maya_ux.project_curve_on_mesh(wrap_method="NEAREST_SURFACEPOINT") == {"FINISHED"}
+    proj_curve = bpy.context.active_object
+    assert proj_curve != curve and proj_curve.type == "CURVE"
+    sw = proj_curve.modifiers.get("MayaCurveProject")
+    assert sw is not None and sw.type == "SHRINKWRAP" and sw.target == cube
+
+    bpy.ops.object.select_all(action="DESELECT")
+    cube.select_set(True)
+    bpy.context.view_layer.objects.active = cube
+    assert bpy.ops.maya_ux.split_mesh_with_curve.poll() is False
+    print("[PASS] maya_poly_tools_phase2")
+
+
 if __name__ == "__main__":
     test_registration_and_keymap_safety()
     test_setup_manager_roundtrip()
@@ -2463,6 +2568,7 @@ if __name__ == "__main__":
     test_modeling_duplication_and_outliner()
     test_add_divisions()
     test_maya_poly_tools_phase1()
+    test_maya_poly_tools_phase2()
     test_maya_selection_wireframe_on_shaded()
     test_selection_pickwalk_soft_and_delete()
     test_viewport_hide_bg_increment_save_and_cam_history()

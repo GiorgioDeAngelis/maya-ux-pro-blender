@@ -739,6 +739,515 @@ class MAYA_UX_OT_connect_components(bpy.types.Operator):
         return {"CANCELLED"}
 
 
+def _find_curve_and_mesh_pair(context) -> tuple[bpy.types.Object | None, bpy.types.Object | None]:
+    """Locate (curve_obj, mesh_obj) from selected objects (with active_object fallback)."""
+    selected = list(getattr(context, "selected_objects", ()) or ())
+    active = getattr(context, "active_object", None)
+    if active is not None and active not in selected:
+        selected.append(active)
+    curve_obj = next((o for o in selected if o is not None and o.type == "CURVE"), None)
+    mesh_obj = next((o for o in selected if o is not None and o.type == "MESH"), None)
+    return curve_obj, mesh_obj
+
+
+def _run_cleanup_bmesh(
+    bm: bmesh.types.BMesh,
+    target_faces: list[bmesh.types.BMFace],
+    target_edges: list[bmesh.types.BMEdge],
+    target_verts: list[bmesh.types.BMVert],
+    *,
+    merge_by_distance: bool,
+    merge_distance: float,
+    delete_loose: bool,
+    dissolve_degenerate: bool,
+    triangulate_ngons: bool,
+    split_concave: bool,
+    split_nonplanar: bool,
+    nonplanar_angle: float,
+    recalc_normals: bool,
+) -> list[str]:
+    summary: list[str] = []
+    if merge_by_distance and target_verts:
+        before_v = len(bm.verts)
+        bmesh.ops.remove_doubles(bm, verts=list(target_verts), dist=merge_distance)
+        diff_v = before_v - len(bm.verts)
+        if diff_v > 0:
+            summary.append(f"merged {diff_v} vert(s)")
+
+    if dissolve_degenerate:
+        live_edges = [e for e in target_edges if e.is_valid] if target_edges else list(bm.edges)
+        if live_edges:
+            before_e = len(bm.edges)
+            bmesh.ops.dissolve_degenerate(bm, dist=max(merge_distance, 1e-5), edges=live_edges)
+            diff_e = before_e - len(bm.edges)
+            if diff_e > 0:
+                summary.append(f"dissolved {diff_e} degenerate edge(s)")
+
+    if delete_loose:
+        loose_verts = [v for v in bm.verts if v.is_valid and not v.link_edges]
+        loose_edges = [e for e in bm.edges if e.is_valid and not e.link_faces]
+        if loose_edges:
+            bmesh.ops.delete(bm, geom=loose_edges, context="EDGES")
+        loose_verts = [v for v in bm.verts if v.is_valid and not v.link_edges]
+        if loose_verts:
+            bmesh.ops.delete(bm, geom=loose_verts, context="VERTS")
+        removed_loose = len(loose_verts) + len(loose_edges)
+        if removed_loose > 0:
+            summary.append(f"removed {removed_loose} loose element(s)")
+
+    if triangulate_ngons:
+        ngons = [f for f in bm.faces if f.is_valid and len(f.verts) > 4 and (not target_faces or f in target_faces)]
+        if ngons:
+            bmesh.ops.triangulate(bm, faces=ngons, quad_method="BEAUTY", ngon_method="BEAUTY")
+            summary.append(f"triangulated {len(ngons)} n-gon(s)")
+
+    if split_concave:
+        live_faces = [f for f in bm.faces if f.is_valid and len(f.verts) > 3]
+        if live_faces:
+            bmesh.ops.connect_verts_concave(bm, faces=live_faces)
+            summary.append("split concave faces")
+
+    if split_nonplanar:
+        live_faces = [f for f in bm.faces if f.is_valid and len(f.verts) > 3]
+        if live_faces:
+            bmesh.ops.connect_verts_nonplanar(bm, faces=live_faces, angle_limit=nonplanar_angle)
+            summary.append("split non-planar faces")
+
+    if recalc_normals and bm.faces:
+        bmesh.ops.recalc_face_normals(bm, faces=[f for f in bm.faces if f.is_valid])
+        bm.normal_update()
+
+    return summary
+
+
+class MAYA_UX_OT_maya_mirror(bpy.types.Operator):
+    """Non-destructive Maya Mirror modifier with Bisect & Merge (optional Apply Immediately)."""
+
+    bl_idname = "maya_ux.maya_mirror"
+    bl_label = "Mirror"
+    bl_options = {"REGISTER", "UNDO"}
+
+    axis: EnumProperty(
+        name="Mirror Axis",
+        items=[("X", "X", "Mirror across X"), ("Y", "Y", "Mirror across Y"), ("Z", "Z", "Mirror across Z")],
+        default="X",
+    )
+    use_bisect: BoolProperty(name="Cut Geometry (Bisect)", default=True)
+    bisect_flip: BoolProperty(name="Flip Side", default=False)
+    use_clip: BoolProperty(name="Clip Center", default=True)
+    merge_threshold: FloatProperty(name="Merge Distance", default=0.001, min=0.0, max=1.0)
+    apply_modifier: BoolProperty(name="Apply Immediately", default=False)
+
+    @classmethod
+    def poll(cls, context):
+        return _has_selected_or_active_mesh(context)
+
+    def execute(self, context):
+        meshes = [
+            o for o in (getattr(context, "selected_objects", ()) or ()) if o is not None and o.type == "MESH"
+        ]
+        if not meshes and context.active_object is not None and context.active_object.type == "MESH":
+            meshes = [context.active_object]
+
+        was_edit = context.mode != "OBJECT"
+        if was_edit and self.apply_modifier:
+            bpy.ops.object.mode_set(mode="OBJECT")
+
+        ax_idx = {"X": 0, "Y": 1, "Z": 2}[self.axis]
+        updated = 0
+        for obj in meshes:
+            mod = obj.modifiers.get("MayaMirror") or next(
+                (m for m in obj.modifiers if m.type == "MIRROR"), None
+            )
+            if mod is None:
+                mod = obj.modifiers.new(name="MayaMirror", type="MIRROR")
+            for i in range(3):
+                mod.use_axis[i] = i == ax_idx
+                mod.use_bisect_axis[i] = self.use_bisect and (i == ax_idx)
+                mod.use_bisect_flip_axis[i] = self.bisect_flip and (i == ax_idx)
+            mod.use_clip = self.use_clip
+            mod.merge_threshold = self.merge_threshold
+            mod.show_in_editmode = True
+            mod.show_on_cage = True
+            if self.apply_modifier:
+                with context.temp_override(object=obj, active_object=obj):
+                    bpy.ops.object.modifier_apply(modifier=mod.name)
+            updated += 1
+
+        if was_edit and self.apply_modifier and context.active_object is not None:
+            bpy.ops.object.mode_set(mode="EDIT")
+
+        mode_lbl = "applied" if self.apply_modifier else "modifier added"
+        self.report({"INFO"}, f"Maya Mirror ({self.axis}): {mode_lbl} on {updated} mesh(es)")
+        return {"FINISHED"}
+
+
+class MAYA_UX_OT_boolean_op(bpy.types.Operator):
+    """Non-destructive Boolean Union / Difference / Intersection (Maya Mesh > Booleans)."""
+
+    bl_idname = "maya_ux.boolean_op"
+    bl_label = "Booleans"
+    bl_options = {"REGISTER", "UNDO"}
+
+    operation: EnumProperty(
+        name="Operation",
+        items=[
+            ("UNION", "Union", "Combine volumes of selected meshes"),
+            ("DIFFERENCE", "Difference", "Subtract secondary cutters from active mesh"),
+            ("INTERSECT", "Intersection", "Keep only intersecting volume"),
+        ],
+        default="DIFFERENCE",
+    )
+    solver: EnumProperty(
+        name="Solver",
+        items=[
+            ("EXACT", "Exact", "Exact Blender boolean solver"),
+            ("FLOAT", "Float (Fast)", "Fast floating-point solver"),
+            ("MANIFOLD", "Manifold", "Manifold boolean solver"),
+        ],
+        default="EXACT",
+    )
+    hide_cutter: BoolProperty(name="Wireframe Cutter", default=True)
+    apply_modifier: BoolProperty(name="Apply Immediately", default=False)
+
+    @classmethod
+    def poll(cls, context):
+        return _has_selected_or_active_mesh(context)
+
+    def execute(self, context):
+        if context.mode == "EDIT_MESH":
+            return bpy.ops.mesh.intersect_boolean(operation=self.operation)
+
+        meshes = [
+            o for o in (getattr(context, "selected_objects", ()) or ()) if o is not None and o.type == "MESH"
+        ]
+        if len(meshes) < 2:
+            self.report({"WARNING"}, "Select at least 2 Mesh objects (last active = base, others = cutters)")
+            return {"CANCELLED"}
+
+        active = getattr(context, "active_object", None)
+        target = active if active in meshes else meshes[0]
+        cutters = [o for o in meshes if o != target]
+
+        for cutter in cutters:
+            mod = target.modifiers.new(name=f"MayaBoolean_{self.operation.title()}", type="BOOLEAN")
+            mod.operation = self.operation
+            mod.object = cutter
+            try:
+                mod.solver = self.solver
+            except (TypeError, ValueError):
+                mod.solver = "EXACT"
+            if self.hide_cutter:
+                cutter.display_type = "WIRE"
+                cutter.hide_render = True
+            if self.apply_modifier:
+                with context.temp_override(object=target, active_object=target):
+                    bpy.ops.object.modifier_apply(modifier=mod.name)
+
+        state = "applied" if self.apply_modifier else "modifier added"
+        self.report({"INFO"}, f"Boolean {self.operation.title()} ({state}) on '{target.name}'")
+        return {"FINISHED"}
+
+
+class MAYA_UX_OT_reduce_mesh(bpy.types.Operator):
+    """Non-destructive Maya Reduce via Decimate modifier (optional Apply Immediately)."""
+
+    bl_idname = "maya_ux.reduce_mesh"
+    bl_label = "Reduce"
+    bl_options = {"REGISTER", "UNDO"}
+
+    decimate_type: EnumProperty(
+        name="Method",
+        items=[
+            ("COLLAPSE", "Collapse (%)", "Reduce polygon count uniformly toward target Ratio"),
+            ("UNSUBDIV", "Un-Subdivide", "Reverse Catmull-Clark / grid subdivisions"),
+            ("DISSOLVE", "Planar", "Dissolve coplanar faces below Angle Limit"),
+        ],
+        default="COLLAPSE",
+    )
+    ratio: FloatProperty(name="Ratio", default=0.5, min=0.01, max=1.0, subtype="FACTOR")
+    iterations: IntProperty(name="Iterations", default=2, min=1, max=8)
+    angle_limit: FloatProperty(
+        name="Angle Limit",
+        subtype="ANGLE",
+        default=math.radians(5.0),
+        min=0.0,
+        max=math.pi,
+    )
+    apply_modifier: BoolProperty(name="Apply Immediately", default=False)
+
+    @classmethod
+    def poll(cls, context):
+        return _has_selected_or_active_mesh(context)
+
+    def execute(self, context):
+        meshes = [
+            o for o in (getattr(context, "selected_objects", ()) or ()) if o is not None and o.type == "MESH"
+        ]
+        if not meshes and context.active_object is not None and context.active_object.type == "MESH":
+            meshes = [context.active_object]
+
+        was_edit = context.mode != "OBJECT"
+        if was_edit and self.apply_modifier:
+            bpy.ops.object.mode_set(mode="OBJECT")
+
+        updated = 0
+        for obj in meshes:
+            mod = obj.modifiers.get("MayaReduce") or next(
+                (m for m in obj.modifiers if m.type == "DECIMATE"), None
+            )
+            if mod is None:
+                mod = obj.modifiers.new(name="MayaReduce", type="DECIMATE")
+            mod.decimate_type = self.decimate_type
+            mod.ratio = self.ratio
+            mod.iterations = self.iterations
+            mod.angle_limit = self.angle_limit
+            if self.apply_modifier:
+                with context.temp_override(object=obj, active_object=obj):
+                    bpy.ops.object.modifier_apply(modifier=mod.name)
+            updated += 1
+
+        if was_edit and self.apply_modifier and context.active_object is not None:
+            bpy.ops.object.mode_set(mode="EDIT")
+
+        state = "applied" if self.apply_modifier else "modifier added"
+        self.report({"INFO"}, f"Maya Reduce ({self.decimate_type}): {state} on {updated} mesh(es)")
+        return {"FINISHED"}
+
+
+class MAYA_UX_OT_uv_mapping(bpy.types.Operator):
+    """Apply Maya-style UV Mapping (Automatic/Smart, Planar, Box/Cube, Cylindrical, Spherical)."""
+
+    bl_idname = "maya_ux.uv_mapping"
+    bl_label = "UV Mapping"
+    bl_options = {"REGISTER", "UNDO"}
+
+    method: EnumProperty(
+        name="Projection",
+        items=[
+            ("SMART", "Automatic (Smart UV)", "Automatic angle-based UV layout"),
+            ("PLANAR", "Planar (From View)", "Planar UV projection from current 3D view"),
+            ("CUBE", "Box / Cube", "Six-sided cubic UV projection"),
+            ("CYLINDER", "Cylindrical", "Cylindrical UV projection aligned to object"),
+            ("SPHERE", "Spherical", "Spherical UV projection aligned to object"),
+        ],
+        default="SMART",
+    )
+    angle_limit: FloatProperty(
+        name="Angle Limit",
+        subtype="ANGLE",
+        default=math.radians(66.0),
+        min=math.radians(1.0),
+        max=math.radians(89.0),
+    )
+    island_margin: FloatProperty(name="Island Margin", default=0.02, min=0.0, max=0.5)
+
+    @classmethod
+    def poll(cls, context):
+        return _has_selected_or_active_mesh(context)
+
+    def execute(self, context):
+        was_edit = context.mode == "EDIT_MESH"
+        if not was_edit:
+            if not _ensure_active_mesh_in_edit(context):
+                return {"CANCELLED"}
+            bpy.ops.mesh.select_mode(type="FACE")
+            bpy.ops.mesh.select_all(action="SELECT")
+
+        for obj in _collect_edit_meshes(context):
+            if obj.data is not None and not obj.data.uv_layers:
+                obj.data.uv_layers.new(name="UVMap")
+
+        try:
+            if self.method == "SMART":
+                bpy.ops.uv.smart_project(angle_limit=self.angle_limit, island_margin=self.island_margin)
+            elif self.method == "CUBE":
+                bpy.ops.uv.cube_project()
+            elif self.method == "CYLINDER":
+                bpy.ops.uv.cylinder_project(direction="ALIGN_TO_OBJECT")
+            elif self.method == "SPHERE":
+                bpy.ops.uv.sphere_project(direction="ALIGN_TO_OBJECT")
+            else:  # PLANAR
+                try:
+                    bpy.ops.uv.project_from_view(scale_to_bounds=True)
+                except RuntimeError:
+                    bpy.ops.uv.smart_project(angle_limit=self.angle_limit, island_margin=self.island_margin)
+        finally:
+            if not was_edit:
+                bpy.ops.object.mode_set(mode="OBJECT")
+
+        self.report({"INFO"}, f"UV Mapping ({self.method.title()}) applied")
+        return {"FINISHED"}
+
+
+class MAYA_UX_OT_cleanup_mesh(bpy.types.Operator):
+    """Maya Mesh > Cleanup dialog (Merge Vertices, Delete Loose, Degenerate, N-gons, Concave, Non-Planar)."""
+
+    bl_idname = "maya_ux.cleanup_mesh"
+    bl_label = "Cleanup Options"
+    bl_options = {"REGISTER", "UNDO"}
+
+    merge_by_distance: BoolProperty(name="Merge by Distance", default=True)
+    merge_distance: FloatProperty(name="Merge Threshold", default=0.0001, min=0.0, max=0.5, precision=5)
+    delete_loose: BoolProperty(name="Delete Loose Verts / Edges", default=True)
+    dissolve_degenerate: BoolProperty(name="Dissolve Degenerate Geometry", default=True)
+    triangulate_ngons: BoolProperty(name="Triangulate Faces > 4 Sides (N-gons)", default=False)
+    split_concave: BoolProperty(name="Split Concave Faces", default=False)
+    split_nonplanar: BoolProperty(name="Split Non-Planar Faces", default=False)
+    nonplanar_angle: FloatProperty(
+        name="Non-Planar Angle",
+        subtype="ANGLE",
+        default=math.radians(5.0),
+        min=0.0,
+        max=math.pi,
+    )
+    recalc_normals: BoolProperty(name="Recalculate Normals Outside", default=True)
+
+    @classmethod
+    def poll(cls, context):
+        return _has_selected_or_active_mesh(context)
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=330)
+
+    def execute(self, context):
+        notes: list[str] = []
+        kwargs = {
+            "merge_by_distance": self.merge_by_distance,
+            "merge_distance": self.merge_distance,
+            "delete_loose": self.delete_loose,
+            "dissolve_degenerate": self.dissolve_degenerate,
+            "triangulate_ngons": self.triangulate_ngons,
+            "split_concave": self.split_concave,
+            "split_nonplanar": self.split_nonplanar,
+            "nonplanar_angle": self.nonplanar_angle,
+            "recalc_normals": self.recalc_normals,
+        }
+
+        if context.mode == "EDIT_MESH":
+            for obj in _collect_edit_meshes(context):
+                bm = bmesh.from_edit_mesh(obj.data)
+                sel_f = [f for f in bm.faces if f.select]
+                sel_e = [e for e in bm.edges if e.select]
+                sel_v = [v for v in bm.verts if v.select]
+                t_f = sel_f if sel_f else list(bm.faces)
+                t_e = sel_e if sel_e else list(bm.edges)
+                t_v = sel_v if sel_v else list(bm.verts)
+                notes.extend(_run_cleanup_bmesh(bm, t_f, t_e, t_v, **kwargs))
+                bm.select_flush_mode()
+                bmesh.update_edit_mesh(obj.data, loop_triangles=True, destructive=True)
+        else:
+            for mesh in _collect_unique_object_meshes(context):
+                bm = bmesh.new()
+                try:
+                    bm.from_mesh(mesh)
+                    notes.extend(
+                        _run_cleanup_bmesh(bm, list(bm.faces), list(bm.edges), list(bm.verts), **kwargs)
+                    )
+                    bm.to_mesh(mesh)
+                    mesh.update()
+                finally:
+                    bm.free()
+
+        self.report({"INFO"}, "Cleanup: " + (", ".join(notes) if notes else "mesh is clean"))
+        return {"FINISHED"}
+
+
+class MAYA_UX_OT_project_curve_on_mesh(bpy.types.Operator):
+    """Non-destructive Curve projection onto a Mesh surface using Shrinkwrap (Maya Project Curve on Mesh)."""
+
+    bl_idname = "maya_ux.project_curve_on_mesh"
+    bl_label = "Project Curve on Mesh"
+    bl_options = {"REGISTER", "UNDO"}
+
+    wrap_method: EnumProperty(
+        name="Projection Mode",
+        items=[
+            ("NEAREST_SURFACEPOINT", "Closest Surface Point", "Project onto nearest point on mesh surface"),
+            ("PROJECT", "View / Axis Project", "Project along curve local Z axis"),
+        ],
+        default="NEAREST_SURFACEPOINT",
+    )
+    offset: FloatProperty(name="Surface Offset", default=0.001, min=-1.0, max=1.0)
+    apply_modifier: BoolProperty(name="Apply Immediately", default=False)
+
+    @classmethod
+    def poll(cls, context):
+        curve_obj, mesh_obj = _find_curve_and_mesh_pair(context)
+        return curve_obj is not None and mesh_obj is not None
+
+    def execute(self, context):
+        curve_obj, mesh_obj = _find_curve_and_mesh_pair(context)
+        if curve_obj is None or mesh_obj is None:
+            self.report({"WARNING"}, "Select both 1 Curve and 1 Mesh object")
+            return {"CANCELLED"}
+
+        if context.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+
+        proj_data = curve_obj.data.copy()
+        proj_obj = bpy.data.objects.new(f"{curve_obj.name}_Projected", proj_data)
+        proj_obj.matrix_world = curve_obj.matrix_world.copy()
+        target_col = curve_obj.users_collection[0] if curve_obj.users_collection else context.scene.collection
+        target_col.objects.link(proj_obj)
+
+        mod = proj_obj.modifiers.new(name="MayaCurveProject", type="SHRINKWRAP")
+        mod.target = mesh_obj
+        mod.wrap_method = self.wrap_method
+        mod.offset = self.offset
+        mod.use_apply_on_spline = True
+
+        bpy.ops.object.select_all(action="DESELECT")
+        proj_obj.select_set(True)
+        context.view_layer.objects.active = proj_obj
+
+        if self.apply_modifier:
+            with context.temp_override(object=proj_obj, active_object=proj_obj):
+                bpy.ops.object.modifier_apply(modifier=mod.name)
+
+        self.report({"INFO"}, f"Projected '{curve_obj.name}' onto '{mesh_obj.name}' -> '{proj_obj.name}'")
+        return {"FINISHED"}
+
+
+class MAYA_UX_OT_split_mesh_with_curve(bpy.types.Operator):
+    """Project selected Curve cuts onto selected Mesh via Knife Project (Maya Split Mesh with Curve)."""
+
+    bl_idname = "maya_ux.split_mesh_with_curve"
+    bl_label = "Split Mesh with Curve"
+    bl_options = {"REGISTER", "UNDO"}
+
+    cut_through: BoolProperty(name="Cut Through", default=False)
+
+    @classmethod
+    def poll(cls, context):
+        curve_obj, mesh_obj = _find_curve_and_mesh_pair(context)
+        return curve_obj is not None and mesh_obj is not None
+
+    def execute(self, context):
+        curve_obj, mesh_obj = _find_curve_and_mesh_pair(context)
+        if curve_obj is None or mesh_obj is None:
+            self.report({"WARNING"}, "Select both 1 Curve and 1 Mesh object")
+            return {"CANCELLED"}
+
+        if context.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+
+        bpy.ops.object.select_all(action="DESELECT")
+        curve_obj.select_set(True)
+        mesh_obj.select_set(True)
+        context.view_layer.objects.active = mesh_obj
+
+        bpy.ops.object.mode_set(mode="EDIT")
+        curve_obj.select_set(True)
+        try:
+            res = bpy.ops.mesh.knife_project(cut_through=self.cut_through)
+            self.report({"INFO"}, f"Split '{mesh_obj.name}' with curve '{curve_obj.name}'")
+            return res
+        except RuntimeError as exc:
+            self.report({"WARNING"}, f"Split Mesh with Curve requires an active 3D View: {exc}")
+            return {"CANCELLED"}
+
+
 CLASSES = (
     MAYA_UX_OT_sculpt_tool,
     MAYA_UX_OT_fill_holes,
@@ -751,6 +1260,13 @@ CLASSES = (
     MAYA_UX_OT_triangulate_faces,
     MAYA_UX_OT_quadrangulate_faces,
     MAYA_UX_OT_connect_components,
+    MAYA_UX_OT_maya_mirror,
+    MAYA_UX_OT_boolean_op,
+    MAYA_UX_OT_reduce_mesh,
+    MAYA_UX_OT_uv_mapping,
+    MAYA_UX_OT_cleanup_mesh,
+    MAYA_UX_OT_project_curve_on_mesh,
+    MAYA_UX_OT_split_mesh_with_curve,
 )
 
 

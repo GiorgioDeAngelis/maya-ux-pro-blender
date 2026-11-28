@@ -2,6 +2,16 @@
 
 All notable changes to **Maya UX Pro** are documented in this file.
 
+## [2.9.1] - 2026-11-28
+### Added
+- **Maya Polygon Tools Marking Menu Phase 2 — Complete 26/26 Parity (`ops_poly_tools.py`, `menus.py`)**:
+  - Implemented the remaining **7 Maya Polygon Tools** in `ops_poly_tools.py`:
+    - **Non-destructive modifiers (live by default, optional `Apply Immediately` toggle in Redo)**: `Mirror` (`maya_ux.maya_mirror` with `±Axis`, `Bisect`, `Clip`, `Merge`), `Booleans` (`maya_ux.boolean_op` — `Union`, `Difference`, `Intersection` with wireframe cutter in Object Mode + `intersect_boolean` in Edit Mode), `Reduce` (`maya_ux.reduce_mesh` — `Decimate` Collapse / Un-Subdivide / Planar), and `Project Curve on Mesh` (`maya_ux.project_curve_on_mesh` — live `Shrinkwrap` curve copy).
+    - **UV Mapping (`maya_ux.uv_mapping`)**: `Automatic (Smart UV)`, `Planar (From View)`, `Box / Cube`, `Cylindrical`, and `Spherical` projections in both Object Mode and Edit Mode.
+    - **Cleanup Options (`maya_ux.cleanup_mesh`)**: interactive dialog with `Merge by Distance`, `Delete Loose`, `Dissolve Degenerate`, `Triangulate N-gons`, `Split Concave`, `Split Non-Planar`, and `Recalculate Normals`.
+    - **Split Mesh with Curve (`maya_ux.split_mesh_with_curve`)**: auto-pairs selected Curve + Mesh and executes `mesh.knife_project`.
+  - Added 4 cascade submenus (`VIEW3D_MT_maya_booleans`, `VIEW3D_MT_maya_uv_mapping`, `VIEW3D_MT_maya_curve_mesh`, `VIEW3D_MT_maya_poly_display`) and widened the South panel (`ui_units_x = 13.5`) in `VIEW3D_MT_maya_modeling_pie` so all 26 Maya tools display cleanly with zero label truncation.
+
 ## [2.9.0] - 2026-11-28
 ### Added
 - **Maya Polygon Tools Marking Menu Phase 1 (`ops_poly_tools.py`, `menus.py`)**:

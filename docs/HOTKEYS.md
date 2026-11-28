@@ -1,4 +1,4 @@
-# Maya UX Pro — Complete Hotkey Reference (`v2.9.0`)
+# Maya UX Pro — Complete Hotkey Reference (`v2.9.1`)
 
 > Press **`?`** (or **`F1`**) inside Blender's 3D Viewport at any time to open the live searchable **Hotkey Reference & Equivalence** dialog.
 
@@ -67,6 +67,7 @@
 | Maya Extrude (Face/Edge/Vert/Curve) | `⌘ + E` (`G` Repeat Extrude · `⌘ + ⇧ + E` Keep Faces Together) |
 | Add Divisions / Smooth / Fill Holes | `RMB` (Object Mode) · `⇧ + RMB` (3-Context Pie) · `Poly` Top Shelf · `N → Maya` |
 | Triangulate / Quadrangulate / Connect / Crease / Offset Loop / Soften-Harden | `⇧ + RMB` (Polygon Tools & Edit Mode Pie + Submenus) |
+| Mirror / Booleans / Reduce / UV Mapping / Cleanup / Curve on Mesh / Poly Display | `⇧ + RMB` (Non-Destructive Modifiers & Submenus) |
 | Bevel / Multi-Cut | `⌘ + B` / `⌘ + ⇧ + X` |
 | Bridge / Merge Menu / Reverse Normals | `⌘ + ⇧ + B` / `M` (`⌘ + ⌥ + M`) / `⌥ + N` |
 | Target Weld / Quad Draw / Make Live | `⇧ + RMB` / `N → Maya → Retopo` / Top Shelf |
