@@ -128,7 +128,7 @@ class VIEW3D_MT_maya_booleans(bpy.types.Menu):
 
 
 class VIEW3D_MT_maya_uv_mapping(bpy.types.Menu):
-    """Maya UV Mapping submenu."""
+    """Maya UV Mapping & UV Tools cascade submenu."""
 
     bl_idname = "VIEW3D_MT_maya_uv_mapping"
     bl_label = "UV Mapping"
@@ -140,6 +140,17 @@ class VIEW3D_MT_maya_uv_mapping(bpy.types.Menu):
         layout.operator("maya_ux.uv_mapping", text="Box / Cube", icon="MESH_CUBE").method = "CUBE"
         layout.operator("maya_ux.uv_mapping", text="Cylindrical", icon="MESH_CYLINDER").method = "CYLINDER"
         layout.operator("maya_ux.uv_mapping", text="Spherical", icon="MESH_UVSPHERE").method = "SPHERE"
+        layout.separator()
+        layout.operator("maya_ux.uv_cut_and_sew_3d", text="3D Cut & Sew UV Tool", icon="MOD_EDGESPLIT")
+        layout.operator("maya_ux.uv_auto_seams", text="Auto Seams", icon="SCULPTMODE_HLT")
+        layout.operator("maya_ux.uv_unfold", text="Unfold", icon="MOD_UVPROJECT")
+        layout.operator("maya_ux.uv_optimize", text="Optimize", icon="MOD_SMOOTH")
+        layout.operator("maya_ux.uv_layout", text="Layout", icon="UV_DATA")
+        layout.operator("maya_ux.uv_flip", text="Flip U", icon="MOD_MIRROR").axis = "U"
+        layout.operator("maya_ux.uv_toggle_texture_borders", text="Texture Borders", icon="EDGESEL")
+        layout.separator()
+        layout.operator("maya_ux.open_uv_editor", text="Open UV Editor (Floating)", icon="WINDOW")
+        layout.operator("maya_ux.uv_set_editor", text="UV Set Editor...", icon="GROUP_UVS")
 
 
 class VIEW3D_MT_maya_curve_mesh(bpy.types.Menu):
@@ -460,6 +471,75 @@ class IMAGE_MT_maya_uv_pie(bpy.types.Menu):
         pie.operator("uv.pack_islands", text=f"Layout UVs ({m}L)", icon="UV_DATA")
 
 
+class IMAGE_MT_maya_uv_tools_pie(bpy.types.Menu):
+    """Maya Shift+RMB Context-Sensitive UV & UV Shell Tools Marking Menu."""
+
+    bl_idname = "IMAGE_MT_maya_uv_tools_pie"
+    bl_label = "Maya UV Tools Marking Menu"
+
+    def draw(self, context):
+        pie = self.layout.menu_pie()
+        is_shell = bool(getattr(context.scene.tool_settings, "use_uv_select_island", False))
+
+        if is_shell:
+            # UV Shell Marking Menu (Island mode)
+            pie.operator("maya_ux.uv_optimize", text="Optimize", icon="MOD_SMOOTH")
+            pie.operator("maya_ux.uv_layout", text="Layout", icon="UV_DATA")
+
+            col = pie.column()
+            col.ui_units_x = 15.0
+            rtop = col.row(align=True)
+            rtop.operator("maya_ux.uv_toggle_texture_borders", text="Texture Borders", icon="EDGESEL")
+            rtop.operator("maya_ux.uv_set_editor", text="UV Set Editor...", icon="GROUP_UVS")
+            col.separator()
+            sp = col.box().split(factor=0.5, align=True)
+            c1 = sp.column(align=True)
+            c2 = sp.column(align=True)
+            c1.operator("uv.average_islands_scale", text="Average Scale", icon="FULLSCREEN_ENTER")
+            c1.operator("maya_ux.uv_flip", text="Flip V", icon="MOD_MIRROR").axis = "V"
+            c1.operator("maya_ux.uv_cut", text="Cut UVs", icon="MOD_EDGESPLIT")
+            c1.operator("maya_ux.uv_sew", text="Sew UVs", icon="AUTOMERGE_ON")
+            c2.operator("maya_ux.uv_create_shell", text="Create UV Shell", icon="UV_ISLANDSEL")
+            c2.operator("maya_ux.uv_merge", text="Merge UVs", icon="SNAP_VERTEX")
+            c2.operator("maya_ux.uv_grab_brush", text="UV Relax Brush", icon="BRUSH_DATA").brush = "RELAX"
+            c2.operator("maya_ux.uv_grab_brush", text="UV Pinch Brush", icon="BRUSH_DATA").brush = "PINCH"
+
+            pie.operator("maya_ux.uv_unfold", text="Unfold", icon="MOD_UVPROJECT")
+            pie.operator("maya_ux.uv_auto_seams", text="Auto Seams", icon="MOD_EDGESPLIT")
+            pie.operator("maya_ux.uv_flip", text="Flip U", icon="MOD_MIRROR").axis = "U"
+            pie.menu("VIEW3D_MT_maya_uv_mapping", text="Mapping (UV)", icon="UV")
+            pie.operator("maya_ux.uv_grab_brush", text="UV Grab Brush", icon="BRUSH_DATA").brush = "GRAB"
+            return
+
+        # UV Marking Menu (Vertex / Edge / Face mode)
+        pie.operator("maya_ux.uv_cut", text="Cut UVs", icon="MOD_EDGESPLIT")
+        pie.operator("maya_ux.uv_sew", text="Sew UVs", icon="AUTOMERGE_ON")
+
+        col = pie.column()
+        col.ui_units_x = 15.0
+        rtop = col.row(align=True)
+        rtop.operator("maya_ux.uv_toggle_texture_borders", text="Texture Borders", icon="EDGESEL")
+        rtop.operator("maya_ux.uv_set_editor", text="UV Set Editor...", icon="GROUP_UVS")
+        col.separator()
+        sp = col.box().split(factor=0.5, align=True)
+        c1 = sp.column(align=True)
+        c2 = sp.column(align=True)
+        c1.operator("maya_ux.uv_unfold", text="Unfold", icon="MOD_UVPROJECT")
+        c1.operator("maya_ux.uv_optimize", text="Optimize", icon="MOD_SMOOTH")
+        c1.operator("maya_ux.uv_layout", text="Layout", icon="UV_DATA")
+        c1.operator("maya_ux.uv_flip", text="Flip U", icon="MOD_MIRROR").axis = "U"
+        c2.operator("maya_ux.uv_delete_reset", text="Delete / Reset UVs", icon="X")
+        c2.operator("maya_ux.uv_flip", text="Flip V", icon="MOD_MIRROR").axis = "V"
+        c2.operator("maya_ux.uv_grab_brush", text="UV Relax Brush", icon="BRUSH_DATA").brush = "RELAX"
+        c2.operator("maya_ux.uv_grab_brush", text="UV Pinch Brush", icon="BRUSH_DATA").brush = "PINCH"
+
+        pie.operator("maya_ux.uv_create_shell", text="Create UV Shell", icon="UV_ISLANDSEL")
+        pie.operator("maya_ux.uv_auto_seams", text="Auto Seams", icon="SCULPTMODE_HLT")
+        pie.operator("maya_ux.uv_merge", text="Merge UVs", icon="SNAP_VERTEX")
+        pie.menu("VIEW3D_MT_maya_uv_mapping", text="Mapping (UV)", icon="UV")
+        pie.operator("maya_ux.uv_grab_brush", text="UV Grab Brush", icon="BRUSH_DATA").brush = "GRAB"
+
+
 CLASSES = (
     VIEW3D_MT_maya_soften_harden,
     VIEW3D_MT_maya_primitives,
@@ -475,6 +555,7 @@ CLASSES = (
     VIEW3D_MT_maya_pivot_pie,
     GRAPH_MT_maya_tangents_pie,
     IMAGE_MT_maya_uv_pie,
+    IMAGE_MT_maya_uv_tools_pie,
 )
 
 

@@ -615,6 +615,14 @@ def register_keymaps():
             value=prefs.rmb_trigger,
             props={"name": "IMAGE_MT_maya_uv_pie"},
         )
+        _add_kmi(
+            km_uv,
+            "wm.call_menu_pie",
+            "RIGHTMOUSE",
+            value="PRESS",
+            shift=True,
+            props={"name": "IMAGE_MT_maya_uv_tools_pie"},
+        )
         for key, tool_id in (
             ("Q", "builtin.select_box"),
             ("W", "builtin.move"),

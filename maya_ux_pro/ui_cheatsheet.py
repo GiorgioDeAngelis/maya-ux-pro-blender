@@ -74,7 +74,8 @@ def _get_sections(is_mac: bool):
             ("Graph: Lin / Auto / Step / Spline / Pie", f"1 / 2 / 3 / 4 / T  ({o}+I Key)"),
         )
         uv = (
-            ("UV Marking Menu / Tools", "RMB / Q, W, E, R"),
+            ("UV Mode Pie / UV Tools Pie (UV vs Shell)", f"RMB / {s}+RMB  |  Q, W, E, R"),
+            ("Open Floating UV Editor / UV Set Editor", f"Hotbox / {s}+RMB → Mapping"),
             ("Select Shell / Grow / Shrink", f"{c}+F12 / > / <"),
             ("Cut Seams / Stitch / Unfold / Layout", f"{s}+X / {s}+S / {c}+U / {c}+L"),
         )
@@ -138,7 +139,8 @@ def _get_sections(is_mac: bool):
             ("Graph: Lin / Auto / Step / Spline / Pie", "1 / 2 / 3 / 4 / T  (Alt+I Key)"),
         )
         uv = (
-            ("UV Marking Menu / Tools", "RMB / Q, W, E, R"),
+            ("UV Mode Pie / UV Tools Pie (UV vs Shell)", "RMB / Shift+RMB  |  Q, W, E, R"),
+            ("Open Floating UV Editor / UV Set Editor", "Hotbox / Shift+RMB -> Mapping"),
             ("Select Shell / Grow / Shrink", "Ctrl+F12 / > / <"),
             ("Cut Seams / Stitch / Unfold / Layout", "Shift+X / Shift+S / Ctrl+U / Ctrl+L"),
         )

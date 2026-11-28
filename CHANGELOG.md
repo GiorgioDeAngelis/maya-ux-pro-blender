@@ -2,6 +2,36 @@
 
 All notable changes to **Maya UX Pro** are documented in this file.
 
+## [2.11.2] - 2026-11-28
+### Fixed
+- **Protect & Auto-Restore Blender's `UV Editing` Workspace (`ops_uv.py`, `ops_workspace.py`)**:
+  - Hardened `maya_ux.open_uv_editor` window tracking to compare integer `as_pointer()` handles and explicitly guard against ever mutating `wm.windows[0]`.
+  - Added `_ensure_uv_editing_has_uv_area()` in `ops_workspace.py` so switching to Blender's built-in `UV Editing` workspace automatically restores its left-hand `IMAGE_EDITOR` (`UV`) panel if missing.
+
+## [2.11.1] - 2026-11-28
+### Added
+- **Maya UV & UV Shell Marking Menus Phase 2 — Complete 16/16 Parity (`ops_uv.py`, `menus.py`, `ops_hotbox.py`)**:
+  - **`Open UV Editor` (`maya_ux.open_uv_editor`)**: opens a dedicated floating UV Editor window (`wm.window_new` -> `IMAGE_EDITOR` / `UV`, reusing any already-open floating UV window and switching selected Mesh objects into Edit Mode automatically). Exposed in `Shift+RMB -> Mapping (UV)` and the Spacebar Hotbox.
+  - **`Maya UV Set Editor` (`maya_ux.uv_set_editor`, `maya_ux.uv_set_action`)**: interactive popup dialog managing `uv_layers` (`New`, `Duplicate`, inline `Rename`, `Delete`, `Set Active`, `Set Active Render`) accessible in both `Shift+RMB -> Mapping (UV)` and the UV Editor `Shift+RMB` South header.
+  - **`3D Cut & Sew UV Tool` (`maya_ux.uv_cut_and_sew_3d`)**: prepares the 3D Viewport in Edit Mode -> Edge Mode with `show_edge_seams` enabled, borders synced from islands, and `use_edge_path_live_unwrap = True`.
+
+## [2.11.0] - 2026-11-28
+### Added
+- **Maya UV & UV Shell Marking Menus Phase 1 (`Shift+RMB` in UV Editor, `ops_uv.py`, `menus.py`, `keymap.py`)**:
+  - Added **12 new UV & UV Shell operators** in `ops_uv.py` (with full Blender 5.3 BMesh loop selection & safe `IMAGE_EDITOR` guards):
+    - **`Cut UVs` (`maya_ux.uv_cut`)** & **`Sew UVs` (`maya_ux.uv_sew`)**: seam marking/splitting in UV Editor & 3D View + stitch in UV Editor.
+    - **`Create UV Shell` (`maya_ux.uv_create_shell`)**: splits selected UVs/faces into an independent UV island with border seams.
+    - **`Merge UVs` (`maya_ux.uv_merge`)**: merge by distance threshold or weld to center.
+    - **`Delete / Reset UVs` (`maya_ux.uv_delete_reset`)**: collapses selected UV loops to `(0, 0)` (Maya Delete UVs equivalent) or resets selected faces to full `0-1` tile.
+    - **`Unfold` (`maya_ux.uv_unfold`)**: supports `Angle Based (ABF)`, `Minimum Stretch (SLIM)`, and `Conformal (LSCM)`.
+    - **`Optimize` (`maya_ux.uv_optimize`)**: relaxes UV distortion evenly via `uv.minimize_stretch`.
+    - **`Layout` (`maya_ux.uv_layout`)**: optional texel scale normalization (`uv.average_islands_scale`) + `uv.pack_islands`.
+    - **`Flip UVs` (`maya_ux.uv_flip`)**: flips selected UVs/shells horizontally (`U`) or vertically (`V`) around their bounding center in both UV Editor and 3D View.
+    - **`Auto Seams` (`maya_ux.uv_auto_seams`)**: marks seams automatically by hard dihedral edge angles or Smart UV island boundaries.
+    - **`Texture Borders` (`maya_ux.uv_toggle_texture_borders`)**: toggles 3D Viewport `show_edge_seams` and auto-syncs missing borders from existing UV islands.
+    - **`UV Grab / Relax / Pinch Brush` (`maya_ux.uv_grab_brush`)**: activates Blender's native `sculpt.uv_sculpt_grab`, `sculpt.uv_sculpt_relax`, and `sculpt.uv_sculpt_pinch` brushes.
+  - Bound **`Shift + RMB`** in `Image Generic` (`IMAGE_MT_maya_uv_tools_pie`) switching cleanly between **UV Mode** and **UV Shell (`Island`) Mode** while keeping `RMB` (`IMAGE_MT_maya_uv_pie`) as the quick mode switcher.
+
 ## [2.10.0] - 2026-11-28
 ### Added
 - **Maya Component-Specific Marking Menus (Vertex / Edge / Face `Shift+RMB`, `ops_poly_tools.py`, `menus.py`)**:

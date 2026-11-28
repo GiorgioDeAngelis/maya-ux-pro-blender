@@ -406,6 +406,7 @@ class MAYA_UX_OT_hotbox_popup(bpy.types.Operator):
         rl = ecol.row(align=True)
         rl.operator("maya_ux.assign_maya_material", text="Lambert1").preset = "LAMBERT1"
         rl.operator("maya_ux.assign_maya_material", text="UV Check").preset = "UV_CHECKER"
+        rl.operator("maya_ux.open_uv_editor", text="UV Editor", icon="WINDOW")
         rcam = ecol.row(align=True)
         rcam.operator("maya_ux.cam_from_view", text="Cam View")
         rcam.operator("maya_ux.setup_studio_lighting", text="3Pt Light")

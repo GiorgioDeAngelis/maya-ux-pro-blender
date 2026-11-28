@@ -1,4 +1,4 @@
-# Maya UX Pro — Complete Hotkey Reference (`v2.10.0`)
+# Maya UX Pro — Complete Hotkey Reference (`v2.11.2`)
 
 > Press **`?`** (or **`F1`**) inside Blender's 3D Viewport at any time to open the live searchable **Hotkey Reference & Equivalence** dialog.
 
@@ -84,7 +84,7 @@
 ### UV Editor
 | Command | Shortcut |
 |---|---|
-| UV Marking Menu / QWER Tools | `RMB` / `Q`, `W`, `E`, `R` |
+| UV Mode / UV Tools Pie / Floating UV Editor / UV Set Editor / 3D Cut & Sew | `RMB` / `⇧ + RMB` (UV Editor & 3D `Mapping`) · Hotbox (`UV Editor`) |
 | Frame Selected / Frame All | `F` / `A` |
 | Select UV Shell / Grow / Shrink | `⌘ + F12` / `>` / `<` |
 | Cut Seams / Stitch / Unfold / Layout | `⇧ + X` / `⇧ + S` / `⌘ + U` / `⌘ + L` |

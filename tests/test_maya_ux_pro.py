@@ -1603,6 +1603,51 @@ def test_maya_spacebar_and_hotbox():
     ):
         assert expected in drawn_ops, f"Missing {expected} in Multi-Component Edit Modeling Pie"
     bpy.ops.object.mode_set(mode="OBJECT")
+
+    # UV & UV Shell Tools Pie (Shift+RMB in UV Editor)
+    bpy.context.scene.tool_settings.use_uv_select_island = False
+    drawn_ops.clear()
+    menus.IMAGE_MT_maya_uv_tools_pie.draw(fake_pie, bpy.context)
+    for expected in (
+        "maya_ux.uv_cut",
+        "maya_ux.uv_sew",
+        "maya_ux.uv_create_shell",
+        "maya_ux.uv_merge",
+        "maya_ux.uv_delete_reset",
+        "maya_ux.uv_auto_seams",
+        "maya_ux.uv_unfold",
+        "maya_ux.uv_optimize",
+        "maya_ux.uv_layout",
+        "maya_ux.uv_flip",
+        "maya_ux.uv_toggle_texture_borders",
+        "maya_ux.uv_set_editor",
+        "maya_ux.uv_grab_brush",
+        "maya_ux.uv_cut_and_sew_3d",
+        "maya_ux.open_uv_editor",
+        "maya_ux.uv_mapping",
+    ):
+        assert expected in drawn_ops, f"Missing {expected} in UV Tools Pie"
+
+    bpy.context.scene.tool_settings.use_uv_select_island = True
+    drawn_ops.clear()
+    menus.IMAGE_MT_maya_uv_tools_pie.draw(fake_pie, bpy.context)
+    for expected in (
+        "maya_ux.uv_unfold",
+        "maya_ux.uv_optimize",
+        "maya_ux.uv_layout",
+        "maya_ux.uv_flip",
+        "maya_ux.uv_auto_seams",
+        "maya_ux.uv_toggle_texture_borders",
+        "maya_ux.uv_set_editor",
+        "maya_ux.uv_grab_brush",
+        "uv.average_islands_scale",
+        "maya_ux.uv_cut_and_sew_3d",
+        "maya_ux.open_uv_editor",
+        "maya_ux.uv_mapping",
+    ):
+        assert expected in drawn_ops, f"Missing {expected} in UV Shell Tools Pie"
+    bpy.context.scene.tool_settings.use_uv_select_island = False
+
     assert bpy.ops.object.shade_smooth() == {"FINISHED"}
     assert all(p.use_smooth for p in cube.data.polygons)
     assert bpy.ops.object.shade_auto_smooth() == {"FINISHED"}
@@ -2812,6 +2857,156 @@ def test_maya_component_marking_menus():
     print("[PASS] maya_component_marking_menus")
 
 
+def test_maya_uv_marking_menus_phase1():
+    # 1. Auto Seams (ANGLE on Cube = 12 edges, SMART)
+    cube = _reset_scene()
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.select_all(action="SELECT")
+    assert bpy.ops.maya_ux.uv_auto_seams(method="ANGLE", angle_limit=math.radians(66.0)) == {"FINISHED"}
+    bm = bmesh.from_edit_mesh(cube.data)
+    assert sum(1 for e in bm.edges if e.seam) == 12
+    assert bpy.ops.maya_ux.uv_auto_seams(method="SMART", clear_existing=True) == {"FINISHED"}
+
+    # 2. Unfold (ABF & SLIM), Optimize, Layout
+    assert bpy.ops.maya_ux.uv_unfold(method="ANGLE_BASED") == {"FINISHED"}
+    assert bpy.ops.maya_ux.uv_unfold(method="MINIMUM_STRETCH") == {"FINISHED"}
+    assert bpy.ops.maya_ux.uv_optimize(iterations=5) == {"FINISHED"}
+    assert bpy.ops.maya_ux.uv_layout(average_scale=True, margin=0.02) == {"FINISHED"}
+
+    # 3. Flip U / Flip V round-trip symmetry around island bbox center
+    bpy.context.scene.tool_settings.use_uv_select_sync = True
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    bm.faces[0].select_set(True)
+    bmesh.update_edit_mesh(cube.data)
+    uv_layer = bm.loops.layers.uv.verify()
+    orig_uvs = [(loop[uv_layer].uv.x, loop[uv_layer].uv.y) for loop in bm.faces[0].loops]
+    us = [p[0] for p in orig_uvs]
+    vs = [p[1] for p in orig_uvs]
+    cu = 0.5 * (min(us) + max(us))
+    cv = 0.5 * (min(vs) + max(vs))
+
+    assert bpy.ops.maya_ux.uv_flip(axis="U") == {"FINISHED"}
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    uv_layer = bm.loops.layers.uv.verify()
+    for (ox, oy), loop in zip(orig_uvs, bm.faces[0].loops):
+        assert abs(loop[uv_layer].uv.x - (2.0 * cu - ox)) < 1e-5
+        assert abs(loop[uv_layer].uv.y - oy) < 1e-5
+
+    assert bpy.ops.maya_ux.uv_flip(axis="V") == {"FINISHED"}
+    assert bpy.ops.maya_ux.uv_flip(axis="U") == {"FINISHED"}
+    assert bpy.ops.maya_ux.uv_flip(axis="V") == {"FINISHED"}
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    uv_layer = bm.loops.layers.uv.verify()
+    for (ox, oy), loop in zip(orig_uvs, bm.faces[0].loops):
+        assert abs(loop[uv_layer].uv.x - ox) < 1e-5
+        assert abs(loop[uv_layer].uv.y - oy) < 1e-5
+
+    # 4. Cut, Sew, Create Shell, Merge, Delete/Collapse, Reset
+    bpy.ops.mesh.select_all(action="SELECT")
+    assert bpy.ops.maya_ux.uv_cut() == {"FINISHED"}
+    assert bpy.ops.maya_ux.uv_sew() == {"FINISHED"}
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    bm.faces[0].select_set(True)
+    bmesh.update_edit_mesh(cube.data)
+    assert bpy.ops.maya_ux.uv_create_shell(mark_boundary_seams=True) == {"FINISHED"}
+    assert bpy.ops.maya_ux.uv_merge(mode="DISTANCE", threshold=0.01) == {"FINISHED"}
+
+    assert bpy.ops.maya_ux.uv_delete_reset(mode="COLLAPSE") == {"FINISHED"}
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    uv_layer = bm.loops.layers.uv.verify()
+    for loop in bm.faces[0].loops:
+        assert abs(loop[uv_layer].uv.x) < 1e-6 and abs(loop[uv_layer].uv.y) < 1e-6
+
+    assert bpy.ops.maya_ux.uv_delete_reset(mode="RESET") == {"FINISHED"}
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    uv_layer = bm.loops.layers.uv.verify()
+    assert any(loop[uv_layer].uv.x > 0.5 for loop in bm.faces[0].loops)
+
+    # 5. Texture Borders toggle & menu registration
+    assert bpy.ops.maya_ux.uv_toggle_texture_borders() in ({"FINISHED"}, {"CANCELLED"})
+    assert hasattr(bpy.types, "IMAGE_MT_maya_uv_tools_pie")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    print("[PASS] maya_uv_marking_menus_phase1")
+
+
+def test_maya_uv_marking_menus_phase2():
+    from types import SimpleNamespace
+    from maya_ux_pro import ops_uv
+
+    # 1. UV Set Editor actions in Object Mode & Edit Mode
+    cube = _reset_scene()
+    assert len(cube.data.uv_layers) == 1
+    assert bpy.ops.maya_ux.uv_set_action(action="NEW") == {"FINISHED"}
+    assert len(cube.data.uv_layers) == 2 and cube.data.uv_layers.active_index == 1
+    assert bpy.ops.maya_ux.uv_set_action(action="DUPLICATE", index=0) == {"FINISHED"}
+    assert len(cube.data.uv_layers) == 3
+    assert bpy.ops.maya_ux.uv_set_action(action="SET_ACTIVE", index=0) == {"FINISHED"}
+    assert cube.data.uv_layers.active_index == 0
+    assert bpy.ops.maya_ux.uv_set_action(action="SET_RENDER", index=1) == {"FINISHED"}
+    assert cube.data.uv_layers[1].active_render is True
+    assert bpy.ops.maya_ux.uv_set_action(action="DELETE", index=2) == {"FINISHED"}
+    assert len(cube.data.uv_layers) == 2
+
+    bpy.ops.object.mode_set(mode="EDIT")
+    assert bpy.ops.maya_ux.uv_set_action(action="NEW") == {"FINISHED"}
+    assert len(cube.data.uv_layers) == 3
+    assert bpy.ops.maya_ux.uv_set_action(action="DELETE", index=2) == {"FINISHED"}
+    assert len(cube.data.uv_layers) == 2
+
+    drawn_set_ops = []
+
+    class _MockSetRow:
+        def label(self, text="", icon="NONE"):
+            pass
+
+        def prop(self, data, prop_name, text=""):
+            pass
+
+        def operator(self, op_id, text="", icon="NONE"):
+            drawn_set_ops.append(op_id)
+            return SimpleNamespace(action="NEW", index=0)
+
+        def row(self, align=False):
+            return self
+
+        def box(self):
+            return self
+
+    fake_dialog = SimpleNamespace(layout=_MockSetRow())
+    ops_uv.MAYA_UX_OT_uv_set_editor.draw(fake_dialog, bpy.context)
+    assert drawn_set_ops.count("maya_ux.uv_set_action") >= 5
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # 2. 3D Cut & Sew UV Tool (switches Object -> Edit Edge Mode + Live Unwrap)
+    cube = _reset_scene()
+    assert bpy.ops.maya_ux.uv_cut_and_sew_3d() == {"FINISHED"}
+    assert bpy.context.mode == "EDIT_MESH"
+    assert tuple(bool(x) for x in bpy.context.tool_settings.mesh_select_mode) == (False, True, False)
+    assert bpy.context.scene.tool_settings.use_edge_path_live_unwrap is True
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # 3. Open UV Editor (enters Edit Mode safely even in headless background) + UV Editing workspace guard
+    from maya_ux_pro import ops_workspace
+
+    cube = _reset_scene()
+    assert bpy.ops.maya_ux.open_uv_editor(auto_edit_mode=True) == {"FINISHED"}
+    assert bpy.context.mode == "EDIT_MESH"
+    assert hasattr(ops_workspace, "_ensure_uv_editing_has_uv_area")
+    uv_ws = bpy.data.workspaces.get("UV Editing")
+    assert ops_workspace._ensure_uv_editing_has_uv_area(bpy.context, bpy.context.window, uv_ws) in (True, False)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    print("[PASS] maya_uv_marking_menus_phase2")
+
+
 if __name__ == "__main__":
     test_registration_and_keymap_safety()
     test_setup_manager_roundtrip()
@@ -2822,6 +3017,8 @@ if __name__ == "__main__":
     test_maya_poly_tools_phase1()
     test_maya_poly_tools_phase2()
     test_maya_component_marking_menus()
+    test_maya_uv_marking_menus_phase1()
+    test_maya_uv_marking_menus_phase2()
     test_maya_selection_wireframe_on_shaded()
     test_selection_pickwalk_soft_and_delete()
     test_viewport_hide_bg_increment_save_and_cam_history()

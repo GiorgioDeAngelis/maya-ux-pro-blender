@@ -42,6 +42,33 @@ class MAYA_UX_OT_apply_maya_theme(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _ensure_uv_editing_has_uv_area(context, win, ws) -> bool:
+    """Restore the left-hand UV Editor area inside Blender's 'UV Editing' workspace if missing."""
+    if win is None or ws is None or ws.name != "UV Editing":
+        return False
+    scr = getattr(win, "screen", None)
+    if scr is None:
+        return False
+    if any(a.type == "IMAGE_EDITOR" for a in scr.areas):
+        return True
+    v3d_areas = [a for a in scr.areas if a.type == "VIEW_3D"]
+    if not v3d_areas or bpy.app.background:
+        return False
+    largest_v3d = max(v3d_areas, key=lambda a: a.width * a.height)
+    try:
+        with context.temp_override(window=win, screen=scr, area=largest_v3d):
+            bpy.ops.screen.area_split(direction="VERTICAL", factor=0.5)
+    except Exception:
+        return False
+    split_v3ds = [a for a in scr.areas if a.type == "VIEW_3D"]
+    if len(split_v3ds) < 2:
+        return False
+    left_area = min(split_v3ds, key=lambda a: a.x)
+    left_area.type = "IMAGE_EDITOR"
+    left_area.ui_type = "UV"
+    return True
+
+
 class MAYA_UX_OT_create_maya_workspace(bpy.types.Operator):
     """Create or switch to a target Maya or Blender workspace."""
 
@@ -61,6 +88,7 @@ class MAYA_UX_OT_create_maya_workspace(bpy.types.Operator):
         if existing is not None:
             if context.window is not None:
                 context.window.workspace = existing
+                _ensure_uv_editing_has_uv_area(context, context.window, existing)
             return {"FINISHED"}
 
         try:

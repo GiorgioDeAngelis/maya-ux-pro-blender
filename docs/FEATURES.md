@@ -1,4 +1,4 @@
-# Maya UX Pro — Features & Module Architecture (`v2.10.0`)
+# Maya UX Pro — Features & Module Architecture (`v2.11.2`)
 
 Maya UX Pro is organized into **27 cleanly modular Python files** inside `maya_ux_pro/`. Every module can be toggled or configured in **Preferences → Extensions / Add-ons → Maya UX Pro**.
 
@@ -77,4 +77,4 @@ Maya UX Pro is organized into **27 cleanly modular Python files** inside `maya_u
 - **Retopo Pro** ([`ops_retopo.py`](../maya_ux_pro/ops_retopo.py)): **`Make Live`**, **`Quad Draw`** (auto `Shrinkwrap` + `Mirror` + `FACE_PROJECT` snap + Retopo overlay + `Poly Build`), **`Relax`**, **`Finish / Bake`**.
 - **CamTools Pro** ([`ops_camtools.py`](../maya_ux_pro/ops_camtools.py)): `Cam from View`, Lock Camera, `24/35/50/85mm` presets, `Fix Clip` (`0.01..10000`), DoF, Passepartout, Composition Guides, 4 per-scene Camera Bookmarks.
 - **Materials & Lighting** ([`ops_materials.py`](../maya_ux_pro/ops_materials.py)): 1-click `lambert1`, `blinn1`, `maya_clay`, `maya_chrome`, `maya_uv_checker`, `maya_glass`, plus toggleable `MayaStudioLights` 3-point rig.
-- **Animation, UV & Maya Y-Up I/O** ([`ops_animation.py`](../maya_ux_pro/ops_animation.py), [`ops_uv.py`](../maya_ux_pro/ops_uv.py), [`ops_maya_axes.py`](../maya_ux_pro/ops_maya_axes.py), [`ops_maya_io.py`](../maya_ux_pro/ops_maya_io.py)): keyframe channels, Graph Editor tangent presets, UV tools (`Cut`/`Stitch`/`Unfold`/`Layout`), `Convert Up-Axis (±90° X)`, `cm` unit toggle, and automatic Maya Y-Up FBX/OBJ/USD import/export.
+- **Animation, UV & Maya Y-Up I/O** ([`ops_animation.py`](../maya_ux_pro/ops_animation.py), [`ops_uv.py`](../maya_ux_pro/ops_uv.py), [`ops_maya_axes.py`](../maya_ux_pro/ops_maya_axes.py), [`ops_maya_io.py`](../maya_ux_pro/ops_maya_io.py)): keyframe channels, Graph Editor tangent presets, **Complete 16/16 UV & UV Shell Marking Menus (`RMB` / `⇧+RMB`)** (`Cut`, `Sew`, `Create UV Shell`, `Merge UVs`, `Delete / Reset UVs`, `Unfold`, `Optimize`, `Layout`, `Flip U/V`, `Auto Seams`, `Texture Borders`, `UV Grab / Relax / Pinch` brushes, floating **`Open UV Editor`**, **`UV Set Editor`**, **`3D Cut & Sew UV Tool`**), `Convert Up-Axis (±90° X)`, `cm` unit toggle, and automatic Maya Y-Up FBX/OBJ/USD import/export.
