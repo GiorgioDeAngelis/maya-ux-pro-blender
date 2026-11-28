@@ -2,6 +2,21 @@
 
 All notable changes to **Maya UX Pro** are documented in this file.
 
+## [2.9.0] - 2026-11-28
+### Added
+- **Maya Polygon Tools Marking Menu Phase 1 (`ops_poly_tools.py`, `menus.py`)**:
+  - Added dedicated `ops_poly_tools.py` implementing **11 Maya Polygon Modeling operators**: `Sculpt Tool` (`maya_ux.sculpt_tool`), `Fill Holes` (`maya_ux.fill_holes`), `Multi-Cut` (`maya_ux.multi_cut`), `Insert Edge Loop` (`maya_ux.insert_edge_loop`), `Append to Polygon` (`maya_ux.append_polygon`), `Soften/Harden Edge` (`maya_ux.soften_harden_edges`: Soften, Auto Angle, Harden in Object & Edit Mode), `Offset Edge Loop Tool` (`maya_ux.offset_edge_loop`), `Crease Tool` (`maya_ux.crease_tool` with Crease overlay), `Triangulate Faces` (`maya_ux.triangulate_faces`), `Quadrangulate Faces` (`maya_ux.quadrangulate_faces`), and `Connect Tool` (`maya_ux.connect_components` for vertices & multi-segment edge rings).
+  - Upgraded **`Shift+RMB` (`VIEW3D_MT_maya_modeling_pie`)** into a true **3-Context Maya Marking Menu** with zero radial overlap and cascade submenus (`Soften / Harden`, `Create Primitives`, `Freeze & History`):
+    - **Object Mode (No Mesh)**: quick Primitive Creation (`Cube`, `Sphere`, `Plane`, `Cylinder`, `Cone`, `Torus`, `Null Group`, `Camera from View`).
+    - **Object Mode (Mesh Selected)**: Polygon Tools pie + South panel (`Combine`/`Separate`, `Add Divisions`, `Fill Holes`, `Triangulate`, `Quadrangulate`, `Quad Draw`, `Append Poly`, `Soften/Harden ▸`, `Freeze/History ▸`, `Create Primitives ▸`).
+    - **Edit Mode (`EDIT_MESH`)**: Component Modeling pie + South panel (`Target Weld`, `Add Divisions`, `Smooth`, `Offset Loop`, `Crease Tool`, `Fill Holes`, `Append Poly`, `Triangulate`, `Quadrangulate`, `Smooth Verts`, `Soften/Harden ▸`).
+
+## [2.8.7] - 2026-11-28
+### Fixed
+- **Non-overlapping South layout for Object actions in Marking Menus (`menus.py`)**:
+  - Moved the Object Mode action box (`Shade Smooth`, `Shade Auto Smooth`, `Shade Flat`, `Add Divisions`, `Smooth`, `Frame Selected (F)`) in `VIEW3D_MT_maya_component_pie` (`RMB`) out of the **NE** diagonal slot (where it overlapped `Face`) and placed it cleanly **below `Object Mode` in the South (`S`) slot**.
+  - Moved the `Add Divisions` / `Smooth` action box in `VIEW3D_MT_maya_modeling_pie` (`Shift+RMB`) below `Freeze Transforms` / `Target Weld` in the South (`S`) slot so no diagonal or cardinal pie item is ever covered.
+
 ## [2.8.6] - 2026-11-27
 ### Added
 - **Maya Smooth (`maya_ux.smooth_mesh`, `ops_modeling.py`, `menus.py`)**:

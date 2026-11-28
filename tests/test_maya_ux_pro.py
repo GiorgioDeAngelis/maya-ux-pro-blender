@@ -1440,6 +1440,14 @@ def test_maya_spacebar_and_hotbox():
         def separator(self):
             pass
 
+        def menu(self, menu_id, text="", icon="NONE"):
+            if icon != "NONE":
+                assert icon in valid_icons, f"Invalid menu icon: {icon} on {menu_id}"
+            menu_cls = getattr(bpy.types, menu_id, None)
+            assert menu_cls is not None, f"Missing menu: {menu_id}"
+            drawn_ops.append(f"MENU:{menu_id}")
+            menu_cls.draw(SimpleNamespace(layout=self), bpy.context)
+
         def operator(self, op_id, text="", icon="NONE"):
             if icon != "NONE":
                 assert icon in valid_icons, f"Invalid operator icon: {icon} on {op_id}"
@@ -1473,16 +1481,47 @@ def test_maya_spacebar_and_hotbox():
     assert "maya_ux.smooth_mesh" in drawn_ops
     assert "view3d.view_selected" in drawn_ops
 
-    # 7c. Modeling Marking Menu (Shift+RMB) exposes Add Divisions & Smooth in both Object Mode and Edit Mode
+    # 7c. Modeling Marking Menu (Shift+RMB) 3 contexts: Empty / Object Mesh / Edit Mesh
     drawn_ops.clear()
     menus.VIEW3D_MT_maya_modeling_pie.draw(fake_pie, bpy.context)
-    assert "maya_ux.add_divisions" in drawn_ops
-    assert "maya_ux.smooth_mesh" in drawn_ops
+    for expected in (
+        "maya_ux.fill_holes",
+        "maya_ux.triangulate_faces",
+        "maya_ux.quadrangulate_faces",
+        "maya_ux.sculpt_tool",
+        "maya_ux.smooth_mesh",
+        "maya_ux.add_divisions",
+        "maya_ux.soften_harden_edges",
+        "maya_ux.append_polygon",
+        "mesh.primitive_cube_add",
+    ):
+        assert expected in drawn_ops, f"Missing {expected} in Object Modeling Pie"
+
+    bpy.ops.object.select_all(action="DESELECT")
+    drawn_ops.clear()
+    menus.VIEW3D_MT_maya_modeling_pie.draw(fake_pie, bpy.context)
+    assert "mesh.primitive_cube_add" in drawn_ops
+    assert "mesh.primitive_cone_add" in drawn_ops
+    assert "mesh.primitive_torus_add" in drawn_ops
+
+    cube.select_set(True)
+    bpy.context.view_layer.objects.active = cube
     bpy.ops.object.mode_set(mode="EDIT")
     drawn_ops.clear()
     menus.VIEW3D_MT_maya_modeling_pie.draw(fake_pie, bpy.context)
-    assert "maya_ux.add_divisions" in drawn_ops
-    assert "maya_ux.smooth_mesh" in drawn_ops
+    for expected in (
+        "maya_ux.add_divisions",
+        "maya_ux.smooth_mesh",
+        "maya_ux.connect_components",
+        "maya_ux.offset_edge_loop",
+        "maya_ux.crease_tool",
+        "maya_ux.fill_holes",
+        "maya_ux.append_polygon",
+        "maya_ux.triangulate_faces",
+        "maya_ux.quadrangulate_faces",
+        "maya_ux.soften_harden_edges",
+    ):
+        assert expected in drawn_ops, f"Missing {expected} in Edit Modeling Pie"
     bpy.ops.object.mode_set(mode="OBJECT")
     assert bpy.ops.object.shade_smooth() == {"FINISHED"}
     assert all(p.use_smooth for p in cube.data.polygons)
@@ -2141,6 +2180,7 @@ def test_add_divisions():
     bpy.ops.object.empty_add()
     assert not bpy.ops.maya_ux.add_divisions.poll()
     assert not bpy.ops.maya_ux.smooth_mesh.poll()
+    assert not bpy.ops.maya_ux.fill_holes.poll()
 
     # 9. Smooth Mesh (Catmull-Clark) in Object Mode & Edit Mode
     cube = _reset_scene()
@@ -2257,6 +2297,164 @@ def test_maya_selection_wireframe_on_shaded():
     print("[PASS] maya_selection_wireframe_on_shaded")
 
 
+def test_maya_poly_tools_phase1():
+    # 1. Sculpt tool toggle OBJECT <-> SCULPT
+    cube = _reset_scene()
+    assert bpy.ops.maya_ux.sculpt_tool() == {"FINISHED"}
+    assert bpy.context.mode == "SCULPT"
+    assert bpy.ops.maya_ux.sculpt_tool() == {"FINISHED"}
+    assert bpy.context.mode == "OBJECT"
+
+    # 2. Fill Holes in Object Mode (delete 1 face -> 5 faces -> fill_holes -> 6 faces) & Edit Mode
+    cube = _reset_scene()
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    bm.faces[0].select_set(True)
+    bmesh.update_edit_mesh(cube.data)
+    bpy.ops.mesh.delete(type="ONLY_FACE")
+    assert len(bmesh.from_edit_mesh(cube.data).faces) == 5
+    bpy.ops.object.mode_set(mode="OBJECT")
+    assert bpy.ops.maya_ux.fill_holes() == {"FINISHED"}
+    assert len(cube.data.polygons) == 6
+
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    bm.faces[0].select_set(True)
+    bmesh.update_edit_mesh(cube.data)
+    bpy.ops.mesh.delete(type="ONLY_FACE")
+    bpy.ops.mesh.select_mode(type="EDGE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    assert bpy.ops.maya_ux.fill_holes() == {"FINISHED"}
+    bm = bmesh.from_edit_mesh(cube.data)
+    assert len(bm.faces) == 6 and sum(1 for f in bm.faces if f.select) == 1
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # 3. Triangulate & Quadrangulate in Object Mode and Edit Mode
+    cube = _reset_scene()
+    assert bpy.ops.maya_ux.triangulate_faces() == {"FINISHED"}
+    assert len(cube.data.polygons) == 12
+    assert all(len(p.vertices) == 3 for p in cube.data.polygons)
+    assert bpy.ops.maya_ux.quadrangulate_faces() == {"FINISHED"}
+    assert len(cube.data.polygons) == 6
+    assert all(len(p.vertices) == 4 for p in cube.data.polygons)
+
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    bm.faces[0].select_set(True)
+    bmesh.update_edit_mesh(cube.data)
+    assert bpy.ops.maya_ux.triangulate_faces() == {"FINISHED"}
+    bm = bmesh.from_edit_mesh(cube.data)
+    assert len(bm.faces) == 7 and sum(1 for f in bm.faces if f.select) == 2
+    assert bpy.ops.maya_ux.quadrangulate_faces() == {"FINISHED"}
+    bm = bmesh.from_edit_mesh(cube.data)
+    assert len(bm.faces) == 6 and sum(1 for f in bm.faces if f.select) == 1
+
+    # 4. Soften / Harden Edges in Edit Mode and Object Mode
+    bpy.ops.mesh.select_all(action="SELECT")
+    assert bpy.ops.maya_ux.soften_harden_edges(action="HARDEN") == {"FINISHED"}
+    bm = bmesh.from_edit_mesh(cube.data)
+    assert all(not e.smooth for e in bm.edges) and all(not f.smooth for f in bm.faces)
+    assert bpy.ops.maya_ux.soften_harden_edges(action="SOFTEN") == {"FINISHED"}
+    bm = bmesh.from_edit_mesh(cube.data)
+    assert all(e.smooth for e in bm.edges) and all(f.smooth for f in bm.faces)
+    assert bpy.ops.maya_ux.soften_harden_edges(action="AUTO", angle=0.5) == {"FINISHED"}
+    bm = bmesh.from_edit_mesh(cube.data)
+    assert all(not e.smooth for e in bm.edges)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    assert bpy.ops.maya_ux.soften_harden_edges(action="SOFTEN") == {"FINISHED"}
+    assert all(p.use_smooth for p in cube.data.polygons)
+    assert bpy.ops.maya_ux.soften_harden_edges(action="HARDEN") == {"FINISHED"}
+    assert all(not p.use_smooth for p in cube.data.polygons)
+
+    # 5. Connect Tool (Vertex connect diagonal + Edge ring segments=2)
+    cube = _reset_scene()
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="VERT")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    f0 = bm.faces[0]
+    f0.verts[0].select_set(True)
+    f0.verts[2].select_set(True)
+    bmesh.update_edit_mesh(cube.data)
+    assert bpy.ops.maya_ux.connect_components() == {"FINISHED"}
+    assert len(bmesh.from_edit_mesh(cube.data).faces) == 7
+
+    bpy.ops.object.mode_set(mode="OBJECT")
+    cube = _reset_scene()
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="EDGE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    f0 = bm.faces[0]
+    f0.edges[0].select_set(True)
+    f0.edges[2].select_set(True)
+    bmesh.update_edit_mesh(cube.data)
+    assert bpy.ops.maya_ux.connect_components(segments=2) == {"FINISHED"}
+    bm = bmesh.from_edit_mesh(cube.data)
+    assert len(bm.faces) == 8 and sum(1 for e in bm.edges if e.select) == 2
+
+    # 6. Offset Edge Loop & Crease Tool & Append Polygon
+    bpy.ops.object.mode_set(mode="OBJECT")
+    cube = _reset_scene()
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="EDGE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.edges.ensure_lookup_table()
+    bm.edges[0].select_set(True)
+    bmesh.update_edit_mesh(cube.data)
+    assert bpy.ops.maya_ux.crease_tool(crease_value=1.0) == {"FINISHED"}
+    if hasattr(bpy.ops.mesh, "select_edge_loop_multi"):
+        bpy.ops.mesh.select_edge_loop_multi()
+    else:
+        bpy.ops.mesh.loop_multi_select(ring=False)
+    edges_before = len(bmesh.from_edit_mesh(cube.data).edges)
+    assert bpy.ops.maya_ux.offset_edge_loop() == {"FINISHED"}
+    assert len(bmesh.from_edit_mesh(cube.data).edges) > edges_before
+
+    # Append polygon on 3 boundary verts
+    bpy.ops.object.mode_set(mode="OBJECT")
+    cube = _reset_scene()
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    bm.faces[0].select_set(True)
+    bmesh.update_edit_mesh(cube.data)
+    bpy.ops.mesh.delete(type="ONLY_FACE")
+    bpy.ops.mesh.select_mode(type="VERT")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(cube.data)
+    boundary_verts = [v for v in bm.verts if v.is_boundary]
+    for v in boundary_verts[:3]:
+        v.select_set(True)
+    bmesh.update_edit_mesh(cube.data)
+    assert bpy.ops.maya_ux.append_polygon() == {"FINISHED"}
+    assert len(bmesh.from_edit_mesh(cube.data).faces) == 6
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # 7. Multi-Cut & Insert Edge Loop switch into EDIT_MESH from Object Mode
+    assert bpy.ops.maya_ux.multi_cut() == {"FINISHED"}
+    assert bpy.context.mode == "EDIT_MESH"
+    bpy.ops.object.mode_set(mode="OBJECT")
+    assert bpy.ops.maya_ux.insert_edge_loop() == {"FINISHED"}
+    assert bpy.context.mode == "EDIT_MESH"
+    bpy.ops.object.mode_set(mode="OBJECT")
+    print("[PASS] maya_poly_tools_phase1")
+
+
 if __name__ == "__main__":
     test_registration_and_keymap_safety()
     test_setup_manager_roundtrip()
@@ -2264,6 +2462,7 @@ if __name__ == "__main__":
     test_pivot_and_snap()
     test_modeling_duplication_and_outliner()
     test_add_divisions()
+    test_maya_poly_tools_phase1()
     test_maya_selection_wireframe_on_shaded()
     test_selection_pickwalk_soft_and_delete()
     test_viewport_hide_bg_increment_save_and_cam_history()
