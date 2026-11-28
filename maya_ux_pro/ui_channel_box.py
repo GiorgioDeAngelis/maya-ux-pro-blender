@@ -455,6 +455,8 @@ class MAYA_UX_PT_materials_lookdev(bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
+        layout.operator("maya_ux.open_hypershade", text="Open Maya Hypershade", icon="NODETREE")
+        layout.separator()
         layout.label(text="Maya Quick Materials:")
         grid = layout.grid_flow(columns=2, align=True)
         for preset, lbl in (

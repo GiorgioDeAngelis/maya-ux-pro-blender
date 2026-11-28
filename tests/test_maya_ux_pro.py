@@ -3007,6 +3007,110 @@ def test_maya_uv_marking_menus_phase2():
     print("[PASS] maya_uv_marking_menus_phase2")
 
 
+def test_maya_hypershade_phase1():
+    from types import SimpleNamespace
+    from maya_ux_pro import ops_materials, ui_hypershade
+
+    # 1. All 24 Maya & Arnold/OpenPBR materials build cleanly with valid Material Output links
+    cube = _reset_scene()
+    assert len(ops_materials.MAYA_MATERIAL_CATALOG) == 24
+    created_names = set()
+    for pid, _name, base_name, _cat, _desc in ops_materials.MAYA_MATERIAL_CATALOG:
+        mat = ops_materials.build_maya_material(pid, unique=False)
+        assert mat is not None and mat.name.startswith(base_name)
+        assert mat.node_tree is not None
+        out = next((n for n in mat.node_tree.nodes if n.type == "OUTPUT_MATERIAL"), None)
+        assert out is not None
+        has_link = any(inp.is_linked for inp in out.inputs)
+        assert has_link, f"Preset {pid} has unlinked Material Output"
+        created_names.add(mat.name)
+    assert len(created_names) == 24
+
+    # 2. Hypershade Create (unique=True + auto_assign) in Object Mode & Edit Mode per-face slot
+    cube = _reset_scene()
+    bpy.context.scene.maya_hypershade.auto_assign = True
+    assert bpy.ops.maya_ux.hypershade_create_material(preset="CAR_PAINT", unique=True) == {"FINISHED"}
+    sel_name = bpy.context.scene.maya_hypershade.selected_material
+    assert sel_name.startswith("aiCarPaint1")
+    mat_car = bpy.data.materials.get(sel_name)
+    assert cube.active_material == mat_car
+
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    bm.faces[0].select_set(True)
+    bmesh.update_edit_mesh(cube.data)
+    assert bpy.ops.maya_ux.hypershade_create_material(preset="AI_WIREFRAME", unique=True) == {"FINISHED"}
+    bpy.ops.object.mode_set(mode="OBJECT")
+    assert len(cube.data.materials) == 2
+    assert cube.data.polygons[0].material_index == 1
+    assert cube.data.polygons[1].material_index == 0
+
+    # 3. Select Objects with Material, Duplicate Shading Network, Delete Unused
+    bpy.ops.mesh.primitive_uv_sphere_add(location=(3.0, 0.0, 0.0))
+    sphere = bpy.context.active_object
+    assert bpy.ops.maya_ux.hypershade_select_objects(material_name=sel_name) == {"FINISHED"}
+    assert cube.select_get() is True and sphere.select_get() is False
+
+    assert bpy.ops.maya_ux.hypershade_duplicate_material(material_name=sel_name) == {"FINISHED"}
+    dup_name = bpy.context.scene.maya_hypershade.selected_material
+    assert dup_name != sel_name and bpy.data.materials.get(dup_name) is not None
+    assert bpy.data.materials[dup_name].users == 0
+
+    assert bpy.ops.maya_ux.hypershade_delete_unused() == {"FINISHED"}
+    assert bpy.data.materials.get(dup_name) is None
+    assert bpy.data.materials.get(sel_name) is not None
+
+    # 4. Floating Hypershade operator (including empty scene 0 objects) & Browser/Create panel draw safety
+    assert bpy.ops.maya_ux.open_hypershade() == {"FINISHED"}
+    bpy.ops.object.select_all(action="SELECT")
+    bpy.ops.object.delete(use_global=False)
+    assert len(bpy.data.objects) == 0
+    assert bpy.ops.maya_ux.open_hypershade() == {"FINISHED"}
+    assert hasattr(bpy.types, "NODE_PT_maya_hypershade_browser")
+    assert hasattr(bpy.types, "NODE_PT_maya_hypershade_create")
+
+    drawn_hs_ops = []
+
+    class _MockHSLayout:
+        def label(self, text="", icon="NONE"):
+            pass
+
+        def prop(self, data, prop_name, text="", icon="NONE", expand=False):
+            pass
+
+        def separator(self):
+            pass
+
+        def icon(self, _id):
+            return 0
+
+        def template_preview(self, _mat, show_buttons=False):
+            pass
+
+        def operator(self, op_id, text="", icon="NONE", icon_value=0, depress=False):
+            drawn_hs_ops.append(op_id)
+            return SimpleNamespace(material_name="", preset="LAMBERT1", unique=True)
+
+        def row(self, align=False):
+            return self
+
+        def box(self):
+            return self
+
+        def grid_flow(self, columns=2, align=True):
+            return self
+
+    fake_panel = SimpleNamespace(layout=_MockHSLayout())
+    ui_hypershade.NODE_PT_maya_hypershade_browser.draw(fake_panel, bpy.context)
+    ui_hypershade.NODE_PT_maya_hypershade_create.draw(fake_panel, bpy.context)
+    assert "maya_ux.hypershade_assign_material" in drawn_hs_ops
+    assert drawn_hs_ops.count("maya_ux.hypershade_create_material") == 24
+    print("[PASS] maya_hypershade_phase1")
+
+
 if __name__ == "__main__":
     test_registration_and_keymap_safety()
     test_setup_manager_roundtrip()
@@ -3019,6 +3123,7 @@ if __name__ == "__main__":
     test_maya_component_marking_menus()
     test_maya_uv_marking_menus_phase1()
     test_maya_uv_marking_menus_phase2()
+    test_maya_hypershade_phase1()
     test_maya_selection_wireframe_on_shaded()
     test_selection_pickwalk_soft_and_delete()
     test_viewport_hide_bg_increment_save_and_cam_history()

@@ -61,6 +61,7 @@ def draw_maya_shelf(self, context):
         row.operator("maya_ux.finish_quad_draw", text="Bake", icon="CHECKMARK")
 
     elif tab == "LOOKDEV":
+        row.operator("maya_ux.open_hypershade", text="Hypershade", icon="NODETREE")
         for preset, lbl in (
             ("LAMBERT1", "Lamb"),
             ("BLINN1", "Blinn"),

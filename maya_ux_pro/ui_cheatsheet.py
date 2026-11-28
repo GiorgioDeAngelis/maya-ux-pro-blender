@@ -76,6 +76,7 @@ def _get_sections(is_mac: bool):
         uv = (
             ("UV Mode Pie / UV Tools Pie (UV vs Shell)", f"RMB / {s}+RMB  |  Q, W, E, R"),
             ("Open Floating UV Editor / UV Set Editor", f"Hotbox / {s}+RMB → Mapping"),
+            ("Open Floating Maya Hypershade (24 Shaders)", "LookDev Shelf / Hotbox / N-Panel"),
             ("Select Shell / Grow / Shrink", f"{c}+F12 / > / <"),
             ("Cut Seams / Stitch / Unfold / Layout", f"{s}+X / {s}+S / {c}+U / {c}+L"),
         )
@@ -141,6 +142,7 @@ def _get_sections(is_mac: bool):
         uv = (
             ("UV Mode Pie / UV Tools Pie (UV vs Shell)", "RMB / Shift+RMB  |  Q, W, E, R"),
             ("Open Floating UV Editor / UV Set Editor", "Hotbox / Shift+RMB -> Mapping"),
+            ("Open Floating Maya Hypershade (24 Shaders)", "LookDev Shelf / Hotbox / N-Panel"),
             ("Select Shell / Grow / Shrink", "Ctrl+F12 / > / <"),
             ("Cut Seams / Stitch / Unfold / Layout", "Shift+X / Shift+S / Ctrl+U / Ctrl+L"),
         )

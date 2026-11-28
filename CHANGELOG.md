@@ -2,6 +2,16 @@
 
 All notable changes to **Maya UX Pro** are documented in this file.
 
+## [2.12.0] - 2026-11-28
+### Added
+- **Maya Hypershade Window & Complete 24-Material Library — Phase 1 (`ui_hypershade.py`, `ops_materials.py`)**:
+  - Added **`Open Maya Hypershade` (`maya_ux.open_hypershade`)**: opens a dedicated floating Hypershade window split into the **Shader Graph (`ShaderNodeTree`) + `Hypershade` Sidebar** on the left and **Material Properties + Live Preview** on the right (accessible from Top Shelf `LookDev`, Spacebar Hotbox, and `N → Maya → Materials`).
+  - Added **Browser (Materials)** & **Create (Maya Materials)** panels (`NODE_PT_maya_hypershade_browser`, `NODE_PT_maya_hypershade_create`) with live search filter, real material swatch preview (`template_preview`), inline rename, **Assign to Selection** (both Object Mode & selected Edit Faces), **Select Objects with Material**, **Graph Material**, **Duplicate Shading Network**, and **Delete Unused Materials**.
+  - Expanded **`ops_materials.py` to 24 native Maya & Arnold/OpenPBR shaders**:
+    - **Maya Classic (10)**: `Lambert` (`lambert1`), `Blinn` (`blinn1`), `Phong` (`phong1`), `Phong E` (`phongE1`), `Anisotropic`, `Surface Shader`, `Layered Shader`, `Ramp Shader`, `Ocean / Water`, `Use Background` (Shadow Catcher).
+    - **Arnold / OpenPBR (11)**: `Standard Surface` (`aiStandardSurface1`), `Car Paint` (`aiCarPaint1` with clearcoat + Voronoi flakes), `Skin SSS`, `Standard Hair` (`ShaderNodeBsdfHairPrincipled`), `Glass`, `Thin Glass`, `Velvet / Fabric`, `Toon` (`aiToon`), `Wireframe` (`aiWireframe`), `Ambient Occlusion` (`aiAO`), `Volume / Fog` (`aiStandardVolume`).
+    - **LookDev Utilities (3)**: `Clay Sculpt`, `Chrome Check`, `UV Checker`.
+
 ## [2.11.2] - 2026-11-28
 ### Fixed
 - **Protect & Auto-Restore Blender's `UV Editing` Workspace (`ops_uv.py`, `ops_workspace.py`)**:

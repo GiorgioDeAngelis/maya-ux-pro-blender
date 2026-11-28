@@ -26,6 +26,7 @@ from . import (
     setup_manager,
     ui_channel_box,
     ui_cheatsheet,
+    ui_hypershade,
     ui_poly_hud,
     ui_shelf,
 )
@@ -54,6 +55,7 @@ _MODULES = (
     ops_startup,
     menus,
     ui_channel_box,
+    ui_hypershade,
     ui_shelf,
     ui_poly_hud,
     ui_cheatsheet,
