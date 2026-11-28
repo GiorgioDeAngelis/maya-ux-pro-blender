@@ -2,6 +2,13 @@
 
 All notable changes to **Maya UX Pro** are documented in this file.
 
+## [2.12.1] - 2026-11-28
+### Added
+- **Maya Hypershade Phase 2 — Textures, Utilities, Auto-Arrange & Preview Shapes (`ui_hypershade.py`)**:
+  - Added **Create (Textures & Utilities)** panel (`NODE_PT_maya_hypershade_nodes`) with **18 Maya-named 2D Texture, 3D Texture & Shading Utility presets** (`File Texture` pre-wired with `Texture Coordinate + Mapping`, `Checker`, `Ramp`, `Noise`, `Grid/Brick`, `Wave`, `Fractal`, `Cellular/Voronoi`, `Marble`, `Magic`, `Place2dTexture`, `Bump 2D`, `Normal Map`, `Color Correct (HSV)`, `Blend Colors`, `Multiply Divide`, `Sampler Info`, `Set Range / Remap`) + **`Auto-Connect to Shader`** toggle.
+  - Added **`Rearrange Graph` (`maya_ux.hypershade_arrange_graph`)**: reverse-BFS topological left-to-right auto-layout starting from `Material Output`.
+  - Added **Material Viewer Preview Shape Switcher (`maya_ux.hypershade_set_preview_shape`)** right inside the Hypershade Browser (`Ball`, `Sphere`, `Cube`, `Cloth`, `Hair`, `Flat`).
+
 ## [2.12.0] - 2026-11-28
 ### Added
 - **Maya Hypershade Window & Complete 24-Material Library — Phase 1 (`ui_hypershade.py`, `ops_materials.py`)**:

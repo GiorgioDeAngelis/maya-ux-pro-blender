@@ -3073,6 +3073,7 @@ def test_maya_hypershade_phase1():
     assert hasattr(bpy.types, "NODE_PT_maya_hypershade_create")
 
     drawn_hs_ops = []
+    preview_calls = []
 
     class _MockHSLayout:
         def label(self, text="", icon="NONE"):
@@ -3087,8 +3088,8 @@ def test_maya_hypershade_phase1():
         def icon(self, _id):
             return 0
 
-        def template_preview(self, _mat, show_buttons=False):
-            pass
+        def template_preview(self, _mat, show_buttons=False, preview_id=""):
+            preview_calls.append(show_buttons)
 
         def operator(self, op_id, text="", icon="NONE", icon_value=0, depress=False):
             drawn_hs_ops.append(op_id)
@@ -3106,9 +3107,95 @@ def test_maya_hypershade_phase1():
     fake_panel = SimpleNamespace(layout=_MockHSLayout())
     ui_hypershade.NODE_PT_maya_hypershade_browser.draw(fake_panel, bpy.context)
     ui_hypershade.NODE_PT_maya_hypershade_create.draw(fake_panel, bpy.context)
+    assert True in preview_calls
     assert "maya_ux.hypershade_assign_material" in drawn_hs_ops
     assert drawn_hs_ops.count("maya_ux.hypershade_create_material") == 24
     print("[PASS] maya_hypershade_phase1")
+
+
+def test_maya_hypershade_phase2():
+    from types import SimpleNamespace
+    from maya_ux_pro import ui_hypershade
+
+    # 1. Insert all 18 2D/3D Textures & Utilities presets cleanly
+    cube = _reset_scene()
+    assert bpy.ops.maya_ux.hypershade_create_material(preset="STANDARD_SURFACE", unique=True) == {"FINISHED"}
+    mat_name = bpy.context.scene.maya_hypershade.selected_material
+    mat = bpy.data.materials[mat_name]
+    nt = mat.node_tree
+
+    assert len(ui_hypershade.MAYA_NODE_CATALOG) == 18
+    for pid, _name, _cat, _desc in ui_hypershade.MAYA_NODE_CATALOG:
+        nodes_before = len(nt.nodes)
+        links_before = len(nt.links)
+        assert bpy.ops.maya_ux.hypershade_add_node(node_preset=pid, auto_connect=False) == {"FINISHED"}
+        if pid == "FILE":
+            assert len(nt.nodes) == nodes_before + 3 and len(nt.links) == links_before + 2
+        elif pid in ("RAMP", "PLACE2D"):
+            assert len(nt.nodes) == nodes_before + 2 and len(nt.links) == links_before + 1
+        elif pid == "SAMPLER_INFO":
+            assert len(nt.nodes) == nodes_before + 2
+        else:
+            assert len(nt.nodes) == nodes_before + 1
+
+    # 2. Auto-Connect Checker -> Base Color & Bump2D -> Normal on clean Standard Surface
+    assert bpy.ops.maya_ux.hypershade_create_material(preset="STANDARD_SURFACE", unique=True) == {"FINISHED"}
+    mat2 = bpy.data.materials[bpy.context.scene.maya_hypershade.selected_material]
+    nt2 = mat2.node_tree
+    bsdf = next(n for n in nt2.nodes if n.type == "BSDF_PRINCIPLED")
+    assert bsdf.inputs["Base Color"].is_linked is False
+    assert bsdf.inputs["Normal"].is_linked is False
+    assert bpy.ops.maya_ux.hypershade_add_node(node_preset="CHECKER", auto_connect=True) == {"FINISHED"}
+    assert bsdf.inputs["Base Color"].is_linked is True
+    assert bpy.ops.maya_ux.hypershade_add_node(node_preset="BUMP2D", auto_connect=True) == {"FINISHED"}
+    assert bsdf.inputs["Normal"].is_linked is True
+
+    # 3. Rearrange Graph topological left-to-right ordering
+    tex_node = next(n for n in nt2.nodes if n.type == "TEX_CHECKER")
+    out_node = next(n for n in nt2.nodes if n.type == "OUTPUT_MATERIAL")
+    tex_node.location = (900.0, 400.0)
+    bsdf.location = (-500.0, -300.0)
+    out_node.location = (-900.0, 200.0)
+    assert bpy.ops.maya_ux.hypershade_arrange_graph() == {"FINISHED"}
+    assert tex_node.location.x < bsdf.location.x < out_node.location.x
+
+    # 4. Preview Shape Switcher & Phase 2 UI panel draw
+    for shp in ("SHADERBALL", "CLOTH", "CUBE", "SPHERE", "HAIR", "FLUID", "FLAT"):
+        assert bpy.ops.maya_ux.hypershade_set_preview_shape(shape=shp, material_name=mat2.name) == {"FINISHED"}
+        assert mat2.preview_render_type == shp
+
+    drawn_p2_ops = []
+
+    class _MockP2Layout:
+        def label(self, text="", icon="NONE"):
+            pass
+
+        def prop(self, data, prop_name, text="", icon="NONE", expand=False):
+            pass
+
+        def separator(self):
+            pass
+
+        def operator(self, op_id, text="", icon="NONE", depress=False):
+            drawn_p2_ops.append(op_id)
+            return SimpleNamespace(node_preset="FILE", auto_connect=False, shape="SHADERBALL", material_name="")
+
+        def row(self, align=False):
+            return self
+
+        def box(self):
+            return self
+
+        def grid_flow(self, columns=2, align=True):
+            return self
+
+    fake_p2 = SimpleNamespace(layout=_MockP2Layout())
+    bpy.context.scene.maya_hypershade.node_category = "TEX_2D"
+    ui_hypershade.NODE_PT_maya_hypershade_nodes.draw(fake_p2, bpy.context)
+    assert drawn_p2_ops.count("maya_ux.hypershade_add_node") == 6
+    assert "maya_ux.hypershade_arrange_graph" in drawn_p2_ops
+    assert hasattr(bpy.types, "NODE_PT_maya_hypershade_nodes")
+    print("[PASS] maya_hypershade_phase2")
 
 
 if __name__ == "__main__":
@@ -3124,6 +3211,7 @@ if __name__ == "__main__":
     test_maya_uv_marking_menus_phase1()
     test_maya_uv_marking_menus_phase2()
     test_maya_hypershade_phase1()
+    test_maya_hypershade_phase2()
     test_maya_selection_wireframe_on_shaded()
     test_selection_pickwalk_soft_and_delete()
     test_viewport_hide_bg_increment_save_and_cam_history()
