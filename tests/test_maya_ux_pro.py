@@ -1524,6 +1524,63 @@ def test_maya_spacebar_and_hotbox():
     cube.select_set(True)
     bpy.context.view_layer.objects.active = cube
     bpy.ops.object.mode_set(mode="EDIT")
+
+    # Vertex Component Marking Menu
+    bpy.context.tool_settings.mesh_select_mode = (True, False, False)
+    drawn_ops.clear()
+    menus.VIEW3D_MT_maya_modeling_pie.draw(fake_pie, bpy.context)
+    for expected in (
+        "mesh.bevel",
+        "maya_ux.maya_extrude",
+        "mesh.vertices_smooth",
+        "maya_ux.apply_vertex_color",
+        "maya_ux.target_weld",
+        "maya_ux.connect_components",
+        "maya_ux.smart_delete",
+        "maya_ux.multi_cut",
+        "maya_ux.fill_holes",
+    ):
+        assert expected in drawn_ops, f"Missing {expected} in Vertex Modeling Pie"
+
+    # Edge Component Marking Menu
+    bpy.context.tool_settings.mesh_select_mode = (False, True, False)
+    drawn_ops.clear()
+    menus.VIEW3D_MT_maya_modeling_pie.draw(fake_pie, bpy.context)
+    for expected in (
+        "mesh.bevel",
+        "maya_ux.insert_edge_loop",
+        "maya_ux.offset_edge_loop",
+        "transform.edge_slide",
+        "maya_ux.spin_edge",
+        "maya_ux.edit_edge_flow",
+        "maya_ux.add_divisions",
+        "mesh.bridge_edge_loops",
+        "maya_ux.soften_harden_edges",
+        "maya_ux.crease_tool",
+    ):
+        assert expected in drawn_ops, f"Missing {expected} in Edge Modeling Pie"
+
+    # Face Component Marking Menu
+    bpy.context.tool_settings.mesh_select_mode = (False, False, True)
+    drawn_ops.clear()
+    menus.VIEW3D_MT_maya_modeling_pie.draw(fake_pie, bpy.context)
+    for expected in (
+        "mesh.bevel",
+        "maya_ux.smooth_mesh",
+        "mesh.poke",
+        "maya_ux.wedge_face",
+        "maya_ux.extract_faces",
+        "maya_ux.duplicate_faces",
+        "maya_ux.add_divisions",
+        "maya_ux.triangulate_faces",
+        "maya_ux.quadrangulate_faces",
+        "maya_ux.reduce_mesh",
+        "maya_ux.assign_invisible_faces",
+    ):
+        assert expected in drawn_ops, f"Missing {expected} in Face Modeling Pie"
+
+    # Multi-Component Modeling Pie
+    bpy.context.tool_settings.mesh_select_mode = (True, True, False)
     drawn_ops.clear()
     menus.VIEW3D_MT_maya_modeling_pie.draw(fake_pie, bpy.context)
     for expected in (
@@ -1540,9 +1597,11 @@ def test_maya_spacebar_and_hotbox():
         "maya_ux.cleanup_mesh",
         "maya_ux.uv_mapping",
         "maya_ux.boolean_op",
+        "maya_ux.edit_edge_flow",
+        "maya_ux.wedge_face",
         "PROP:maya_selected_wireframe",
     ):
-        assert expected in drawn_ops, f"Missing {expected} in Edit Modeling Pie"
+        assert expected in drawn_ops, f"Missing {expected} in Multi-Component Edit Modeling Pie"
     bpy.ops.object.mode_set(mode="OBJECT")
     assert bpy.ops.object.shade_smooth() == {"FINISHED"}
     assert all(p.use_smooth for p in cube.data.polygons)
@@ -2560,6 +2619,199 @@ def test_maya_poly_tools_phase2():
     print("[PASS] maya_poly_tools_phase2")
 
 
+def test_maya_component_marking_menus():
+    # 1. Vertex Mode: Average Vertices, Chamfer Vertex, Apply Color
+    cube = _reset_scene()
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="VERT")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.verts.ensure_lookup_table()
+    bm.verts[0].select_set(True)
+    bmesh.update_edit_mesh(cube.data)
+    assert bpy.ops.maya_ux.apply_vertex_color(color=(0.1, 0.8, 0.3, 1.0), attribute_name="Col") == {"FINISHED"}
+    bpy.ops.object.mode_set(mode="OBJECT")
+    col_attr = cube.data.color_attributes.get("Col")
+    assert col_attr is not None
+    matched_colors = [
+        item for item in col_attr.data if abs(item.color[0] - 0.1) < 0.02 and abs(item.color[1] - 0.8) < 0.02
+    ]
+    assert len(matched_colors) == 3
+
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="VERT")
+    assert bpy.ops.mesh.vertices_smooth(repeat=1) == {"FINISHED"}
+    assert bpy.ops.mesh.bevel(offset=0.1, affect="VERTICES") == {"FINISHED"}
+    assert len(bmesh.from_edit_mesh(cube.data).faces) == 7
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # 2. Edge Mode: Flip/Spin Edge
+    bpy.ops.mesh.primitive_plane_add(size=2.0)
+    plane = bpy.context.active_object
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.select_all(action="SELECT")
+    assert bpy.ops.maya_ux.triangulate_faces() == {"FINISHED"}
+    bpy.ops.mesh.select_mode(type="EDGE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(plane.data)
+    interior_edges = [e for e in bm.edges if len(e.link_faces) == 2]
+    assert len(interior_edges) == 1
+    diag_before = tuple(sorted(v.index for v in interior_edges[0].verts))
+    interior_edges[0].select_set(True)
+    bmesh.update_edit_mesh(plane.data)
+    assert bpy.ops.maya_ux.spin_edge(counter_clockwise=False) == {"FINISHED"}
+    bm = bmesh.from_edit_mesh(plane.data)
+    interior_edges_after = [e for e in bm.edges if len(e.link_faces) == 2]
+    diag_after = tuple(sorted(v.index for v in interior_edges_after[0].verts))
+    assert diag_after != diag_before
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # 3. Edge Mode: Edit Edge Flow (Catmull-Rom curvature interpolation)
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=4, y_subdivisions=2, size=4.0)
+    grid = bpy.context.active_object
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="EDGE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(grid.data)
+    for v in bm.verts:
+        # Place profile on curve z = -0.25 * x^2
+        v.co.z = -0.25 * (v.co.x ** 2)
+    # Displace the center edge line (x == 0) far from z = 0
+    center_verts = [v for v in bm.verts if abs(v.co.x) < 1e-4]
+    assert len(center_verts) == 3
+    for v in center_verts:
+        v.co.z = -2.5
+    center_edges = [e for e in bm.edges if all(v in center_verts for v in e.verts)]
+    assert len(center_edges) == 2
+    for e in center_edges:
+        e.select_set(True)
+    bmesh.update_edit_mesh(grid.data)
+    assert bpy.ops.maya_ux.edit_edge_flow(adjust_edge_flow=1.0, iterations=1) == {"FINISHED"}
+    bm = bmesh.from_edit_mesh(grid.data)
+    bm.verts.ensure_lookup_table()
+    # Catmull-Rom on z = -0.25 * x^2 at x = -2, -1, 1, 2 gives (-(-1) + 9*(-0.25) + 9*(-0.25) - (-1)) / 16 = -2.5 / 16 = -0.15625
+    # Wait: symmetric quad grid exact quadratic fit: (-(-1) + 9*(-0.25) + 9*(-0.25) - (-1))/16 = (1 - 2.25 - 2.25 + 1)/16 = -2.5/16 = -0.15625
+    for v in bm.verts:
+        if abs(v.co.x) < 1e-4:
+            assert abs(v.co.z - (-0.15625)) < 1e-4, f"Expected -0.15625, got {v.co.z}"
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # 4. Face Mode: Poke Face
+    cube = _reset_scene()
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    bm.faces[0].select_set(True)
+    bmesh.update_edit_mesh(cube.data)
+    assert bpy.ops.mesh.poke() == {"FINISHED"}
+    assert len(bmesh.from_edit_mesh(cube.data).faces) == 9
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # 5. Face Mode: Wedge Face
+    cube = _reset_scene()
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    bm.faces[0].select_set(True)
+    bmesh.update_edit_mesh(cube.data)
+    assert bpy.ops.maya_ux.wedge_face(arc_angle=math.radians(90.0), divisions=4, flip_direction=False, hinge_edge_index=0) == {"FINISHED"}
+    assert len(bmesh.from_edit_mesh(cube.data).faces) > 6
+    assert bpy.ops.maya_ux.wedge_face(arc_angle=math.radians(45.0), divisions=2, flip_direction=True, hinge_edge_index=1) == {"FINISHED"}
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # 6. Face Mode: Assign Invisible Faces (HIDE + REVEAL)
+    cube = _reset_scene()
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    bm.faces[0].select_set(True)
+    bmesh.update_edit_mesh(cube.data)
+    assert bpy.ops.maya_ux.assign_invisible_faces(action="HIDE") == {"FINISHED"}
+    vg = cube.vertex_groups.get("MayaInvisibleFaces")
+    mask_mod = cube.modifiers.get("MayaInvisibleFaces")
+    assert vg is not None and mask_mod is not None and mask_mod.type == "MASK"
+    assert mask_mod.invert_vertex_group is True and mask_mod.show_in_editmode is False
+    assert bpy.ops.maya_ux.assign_invisible_faces(action="REVEAL") == {"FINISHED"}
+    assert cube.modifiers.get("MayaInvisibleFaces") is None
+    assert cube.vertex_groups.get("MayaInvisibleFaces") is None
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # 7. Face Mode: Reduce Faces in Edit Mode
+    cube = _reset_scene()
+    assert bpy.ops.maya_ux.add_divisions(method="EXPONENTIAL", subdivide_mode="QUADS", divisions=2) == {"FINISHED"}
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.select_all(action="SELECT")
+    faces_before = len(bmesh.from_edit_mesh(cube.data).faces)
+    assert bpy.ops.maya_ux.reduce_mesh(ratio=0.5) == {"FINISHED"}
+    assert len(bmesh.from_edit_mesh(cube.data).faces) < faces_before
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # 8. Face Mode: Extract Faces (separate=True and separate=False)
+    cube = _reset_scene()
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    bm.faces[0].select_set(True)
+    bmesh.update_edit_mesh(cube.data)
+    assert bpy.ops.maya_ux.extract_faces(separate=True) == {"FINISHED"}
+    bpy.ops.object.mode_set(mode="OBJECT")
+    assert len(bpy.data.objects) == 2
+
+    cube = _reset_scene()
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    verts_before = len(bm.verts)
+    bm.faces[0].select_set(True)
+    bmesh.update_edit_mesh(cube.data)
+    assert bpy.ops.maya_ux.extract_faces(separate=False) == {"FINISHED"}
+    assert len(bpy.data.objects) == 1
+    assert len(bmesh.from_edit_mesh(cube.data).verts) > verts_before
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # 9. Face Mode: Duplicate Face (separate=True and separate=False with offset)
+    cube = _reset_scene()
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    bm.faces[0].select_set(True)
+    bmesh.update_edit_mesh(cube.data)
+    assert bpy.ops.maya_ux.duplicate_faces(separate=True) == {"FINISHED"}
+    bpy.ops.object.mode_set(mode="OBJECT")
+    assert len(bpy.data.objects) == 2 and len(cube.data.polygons) == 6
+
+    cube = _reset_scene()
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(cube.data)
+    bm.faces.ensure_lookup_table()
+    bm.faces[0].select_set(True)
+    bmesh.update_edit_mesh(cube.data)
+    assert bpy.ops.maya_ux.duplicate_faces(separate=False, offset=0.2) == {"FINISHED"}
+    assert len(bpy.data.objects) == 1 and len(bmesh.from_edit_mesh(cube.data).faces) == 7
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # 10. Menu registrations
+    assert hasattr(bpy.types, "VIEW3D_MT_maya_invisible_faces")
+    assert hasattr(bpy.types, "VIEW3D_MT_maya_modeling_pie")
+    print("[PASS] maya_component_marking_menus")
+
+
 if __name__ == "__main__":
     test_registration_and_keymap_safety()
     test_setup_manager_roundtrip()
@@ -2569,6 +2821,7 @@ if __name__ == "__main__":
     test_add_divisions()
     test_maya_poly_tools_phase1()
     test_maya_poly_tools_phase2()
+    test_maya_component_marking_menus()
     test_maya_selection_wireframe_on_shaded()
     test_selection_pickwalk_soft_and_delete()
     test_viewport_hide_bg_increment_save_and_cam_history()

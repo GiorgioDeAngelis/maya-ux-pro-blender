@@ -4,7 +4,8 @@ import math
 
 import bmesh
 import bpy
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty, StringProperty
+from mathutils import Vector
 
 
 def _has_selected_or_active_mesh(context) -> bool:
@@ -981,6 +982,18 @@ class MAYA_UX_OT_reduce_mesh(bpy.types.Operator):
         return _has_selected_or_active_mesh(context)
 
     def execute(self, context):
+        if context.mode == "EDIT_MESH":
+            has_selected_faces = any(
+                any(f.select for f in bmesh.from_edit_mesh(obj.data).faces)
+                for obj in _collect_edit_meshes(context)
+            )
+            if not has_selected_faces:
+                self.report({"WARNING"}, "Select faces to Reduce")
+                return {"CANCELLED"}
+            res = bpy.ops.mesh.decimate(ratio=self.ratio)
+            self.report({"INFO"}, f"Reduce Faces (ratio={self.ratio:.2f}) applied")
+            return res
+
         meshes = [
             o for o in (getattr(context, "selected_objects", ()) or ()) if o is not None and o.type == "MESH"
         ]
@@ -1248,6 +1261,524 @@ class MAYA_UX_OT_split_mesh_with_curve(bpy.types.Operator):
             return {"CANCELLED"}
 
 
+class MAYA_UX_OT_apply_vertex_color(bpy.types.Operator):
+    """Apply RGBA color attribute to selected vertices or meshes (Maya Mesh Display > Apply Color)."""
+
+    bl_idname = "maya_ux.apply_vertex_color"
+    bl_label = "Apply Color"
+    bl_options = {"REGISTER", "UNDO"}
+
+    color: FloatVectorProperty(
+        name="Color",
+        subtype="COLOR",
+        size=4,
+        min=0.0,
+        max=1.0,
+        default=(0.2, 0.6, 1.0, 1.0),
+    )
+    attribute_name: StringProperty(name="Color Attribute", default="Col")
+    enable_viewport_color: BoolProperty(name="Show Color in Solid Shading", default=True)
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "EDIT_MESH" or _has_selected_or_active_mesh(context)
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=300)
+
+    def execute(self, context):
+        rgba = tuple(self.color)
+        if context.mode == "EDIT_MESH":
+            colored_verts = 0
+            for obj in _collect_edit_meshes(context):
+                bm = bmesh.from_edit_mesh(obj.data)
+                col_layer = bm.loops.layers.float_color.get(self.attribute_name)
+                if col_layer is None:
+                    col_layer = bm.loops.layers.color.get(self.attribute_name)
+                if col_layer is None:
+                    col_layer = bm.loops.layers.float_color.new(self.attribute_name)
+                sel_verts = [v for v in bm.verts if v.select]
+                if not sel_verts:
+                    continue
+                for v in sel_verts:
+                    for loop in v.link_loops:
+                        loop[col_layer] = rgba
+                colored_verts += len(sel_verts)
+                bmesh.update_edit_mesh(obj.data, loop_triangles=False, destructive=False)
+                if obj.data is not None and self.attribute_name in obj.data.color_attributes:
+                    obj.data.color_attributes.active_color_index = obj.data.color_attributes.find(
+                        self.attribute_name
+                    )
+
+            if colored_verts == 0:
+                self.report({"WARNING"}, "Select vertices to Apply Color")
+                return {"CANCELLED"}
+            msg = f"Applied color to {colored_verts} selected vertex(es) in '{self.attribute_name}'"
+        else:
+            meshes = _collect_unique_object_meshes(context)
+            if not meshes:
+                self.report({"WARNING"}, "Select a Mesh object to Apply Color")
+                return {"CANCELLED"}
+            for mesh in meshes:
+                attr = mesh.color_attributes.get(self.attribute_name)
+                if attr is None:
+                    attr = mesh.color_attributes.new(
+                        name=self.attribute_name, type="FLOAT_COLOR", domain="CORNER"
+                    )
+                mesh.color_attributes.active_color_index = mesh.color_attributes.find(self.attribute_name)
+                for item in attr.data:
+                    item.color = rgba
+                mesh.update()
+            msg = f"Applied color to {len(meshes)} mesh(es) in '{self.attribute_name}'"
+
+        if self.enable_viewport_color:
+            space = getattr(context, "space_data", None)
+            if space is not None and getattr(space, "type", "") == "VIEW_3D":
+                try:
+                    space.shading.color_type = "VERTEX"
+                except Exception:
+                    pass
+
+        self.report({"INFO"}, msg)
+        return {"FINISHED"}
+
+
+class MAYA_UX_OT_spin_edge(bpy.types.Operator):
+    """Rotate/spin selected edges inside shared faces (Maya Flip/Spin Edge)."""
+
+    bl_idname = "maya_ux.spin_edge"
+    bl_label = "Flip/Spin Edge"
+    bl_options = {"REGISTER", "UNDO"}
+
+    counter_clockwise: BoolProperty(name="Counter-Clockwise (CCW)", default=False)
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "EDIT_MESH"
+
+    def execute(self, context):
+        has_edges = any(
+            any(e.select for e in bmesh.from_edit_mesh(obj.data).edges)
+            for obj in _collect_edit_meshes(context)
+        )
+        if not has_edges:
+            self.report({"WARNING"}, "Select edges to Flip/Spin")
+            return {"CANCELLED"}
+        try:
+            return bpy.ops.mesh.edge_rotate(use_ccw=self.counter_clockwise)
+        except RuntimeError as exc:
+            self.report({"WARNING"}, f"Cannot spin selected edge: {exc}")
+            return {"CANCELLED"}
+
+
+def _step_across_quad(cur_v: bmesh.types.BMVert, incoming_edge: bmesh.types.BMEdge) -> bmesh.types.BMVert | None:
+    """Walk one edge past `cur_v` along the opposite side of quads without sharing faces with `incoming_edge`."""
+    inc_faces = set(incoming_edge.link_faces)
+    candidates = [
+        e for e in cur_v.link_edges if e != incoming_edge and not (set(e.link_faces) & inc_faces)
+    ]
+    if len(candidates) == 1:
+        return candidates[0].other_vert(cur_v)
+    if len(candidates) > 1:
+        in_dir = cur_v.co - incoming_edge.other_vert(cur_v).co
+        if in_dir.length < 1e-8:
+            return None
+        in_dir.normalize()
+        best_vert = None
+        best_dot = -2.0
+        for cand in candidates:
+            other = cand.other_vert(cur_v)
+            vec = other.co - cur_v.co
+            if vec.length < 1e-8:
+                continue
+            dot = in_dir.dot(vec.normalized())
+            if dot > best_dot:
+                best_dot = dot
+                best_vert = other
+        return best_vert
+    return None
+
+
+class MAYA_UX_OT_edit_edge_flow(bpy.types.Operator):
+    """Fit selected edges to surrounding surface curvature via Catmull-Rom interpolation (Maya Edit Edge Flow)."""
+
+    bl_idname = "maya_ux.edit_edge_flow"
+    bl_label = "Edit Edge Flow"
+    bl_options = {"REGISTER", "UNDO"}
+
+    adjust_edge_flow: FloatProperty(
+        name="Adjust Edge Flow",
+        default=1.0,
+        min=-2.0,
+        max=2.0,
+        subtype="FACTOR",
+    )
+    iterations: IntProperty(name="Iterations", default=1, min=1, max=10)
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "EDIT_MESH"
+
+    def execute(self, context):
+        moved_total = 0
+        for obj in _collect_edit_meshes(context):
+            bm = bmesh.from_edit_mesh(obj.data)
+            sel_edges = [e for e in bm.edges if e.select]
+            if not sel_edges:
+                continue
+            sel_edge_set = set(sel_edges)
+            sel_verts = {v for e in sel_edges for v in e.verts}
+
+            for _ in range(self.iterations):
+                updates: dict[bmesh.types.BMVert, Vector] = {}
+                for v in sel_verts:
+                    perp_edges = [e for e in v.link_edges if e not in sel_edge_set]
+                    if len(perp_edges) < 2:
+                        continue
+                    if len(perp_edges) == 2:
+                        e_a, e_b = perp_edges[0], perp_edges[1]
+                    else:
+                        best_pair = None
+                        best_dot = 2.0
+                        for i, ea in enumerate(perp_edges):
+                            da = ea.other_vert(v).co - v.co
+                            if da.length < 1e-8:
+                                continue
+                            da_n = da.normalized()
+                            for eb in perp_edges[i + 1 :]:
+                                db = eb.other_vert(v).co - v.co
+                                if db.length < 1e-8:
+                                    continue
+                                dot = da_n.dot(db.normalized())
+                                if dot < best_dot:
+                                    best_dot = dot
+                                    best_pair = (ea, eb)
+                        if best_pair is None:
+                            continue
+                        e_a, e_b = best_pair
+
+                    v1 = e_a.other_vert(v)
+                    v2 = e_b.other_vert(v)
+                    v0 = _step_across_quad(v1, e_a)
+                    v3 = _step_across_quad(v2, e_b)
+
+                    if v0 is not None and v3 is not None:
+                        target = (-v0.co + 9.0 * v1.co + 9.0 * v2.co - v3.co) / 16.0
+                    elif v0 is not None:
+                        target = (-v0.co + 6.0 * v1.co + 3.0 * v2.co) / 8.0
+                    elif v3 is not None:
+                        target = (3.0 * v1.co + 6.0 * v2.co - v3.co) / 8.0
+                    else:
+                        target = (v1.co + v2.co) * 0.5
+
+                    updates[v] = v.co.lerp(target, self.adjust_edge_flow)
+
+                for v, co in updates.items():
+                    v.co = co
+                moved_total = max(moved_total, len(updates))
+
+            bm.normal_update()
+            bmesh.update_edit_mesh(obj.data, loop_triangles=True, destructive=False)
+
+        if moved_total == 0:
+            self.report({"WARNING"}, "Select edges on a quad mesh to Edit Edge Flow")
+            return {"CANCELLED"}
+
+        self.report({"INFO"}, f"Edit Edge Flow adjusted {moved_total} vertex(es)")
+        return {"FINISHED"}
+
+
+class MAYA_UX_OT_wedge_face(bpy.types.Operator):
+    """Extrude an arc out of selected faces around a hinge edge (Maya Wedge Face)."""
+
+    bl_idname = "maya_ux.wedge_face"
+    bl_label = "Wedge Face"
+    bl_options = {"REGISTER", "UNDO"}
+
+    arc_angle: FloatProperty(
+        name="Arc Angle",
+        subtype="ANGLE",
+        default=math.radians(90.0),
+        min=math.radians(-360.0),
+        max=math.radians(360.0),
+    )
+    divisions: IntProperty(name="Divisions", default=4, min=1, max=64)
+    flip_direction: BoolProperty(name="Flip Direction", default=False)
+    hinge_edge_index: IntProperty(
+        name="Hinge Edge",
+        description="Cycle which boundary edge acts as the wedge rotation hinge",
+        default=0,
+        min=0,
+        max=64,
+    )
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "EDIT_MESH"
+
+    def execute(self, context):
+        wedged = 0
+        for obj in _collect_edit_meshes(context):
+            bm = bmesh.from_edit_mesh(obj.data)
+            sel_faces = [f for f in bm.faces if f.select]
+            if not sel_faces:
+                continue
+            sel_face_set = set(sel_faces)
+            bm.edges.index_update()
+            boundary_edges = sorted(
+                [e for e in bm.edges if sum(1 for f in e.link_faces if f in sel_face_set) == 1],
+                key=lambda e: e.index,
+            )
+            if not boundary_edges:
+                continue
+
+            hinge = None
+            if self.hinge_edge_index == 0:
+                boundary_set = set(boundary_edges)
+                for elem in reversed(bm.select_history):
+                    if isinstance(elem, bmesh.types.BMEdge) and elem.is_valid and elem in boundary_set:
+                        hinge = elem
+                        break
+            if hinge is None:
+                hinge = boundary_edges[self.hinge_edge_index % len(boundary_edges)]
+
+            cent = (hinge.verts[0].co + hinge.verts[1].co) * 0.5
+            edge_vec = hinge.verts[1].co - hinge.verts[0].co
+            if edge_vec.length < 1e-8:
+                continue
+            axis = edge_vec.normalized()
+
+            f_center = sum((f.calc_center_median() for f in sel_faces), Vector((0.0, 0.0, 0.0))) / len(sel_faces)
+            f_normal = sum((f.normal for f in sel_faces), Vector((0.0, 0.0, 0.0)))
+            if f_normal.length > 1e-8:
+                f_normal.normalize()
+                radial = f_center - cent
+                if axis.cross(radial).dot(f_normal) < 0.0:
+                    axis = -axis
+            if self.flip_direction:
+                axis = -axis
+
+            res = bmesh.ops.spin(
+                bm,
+                geom=list(sel_faces),
+                cent=cent,
+                axis=axis,
+                angle=self.arc_angle,
+                steps=self.divisions,
+                use_merge=True,
+                use_duplicate=False,
+            )
+
+            for v in bm.verts:
+                v.select_set(False)
+            for e in bm.edges:
+                e.select_set(False)
+            for f in bm.faces:
+                f.select_set(False)
+            for elem in res.get("geom_last", ()):
+                if isinstance(elem, bmesh.types.BMFace) and elem.is_valid:
+                    elem.select_set(True)
+
+            bm.select_flush_mode()
+            bm.normal_update()
+            bmesh.update_edit_mesh(obj.data, loop_triangles=True, destructive=True)
+            wedged += 1
+
+        if wedged == 0:
+            self.report({"WARNING"}, "Select at least 1 face with a boundary edge to Wedge")
+            return {"CANCELLED"}
+
+        self.report(
+            {"INFO"},
+            f"Wedge Face ({math.degrees(self.arc_angle):.1f} deg, {self.divisions} divisions)",
+        )
+        return {"FINISHED"}
+
+
+class MAYA_UX_OT_assign_invisible_faces(bpy.types.Operator):
+    """Non-destructively hide or reveal faces using a MayaInvisibleFaces MASK modifier."""
+
+    bl_idname = "maya_ux.assign_invisible_faces"
+    bl_label = "Assign Invisible Faces"
+    bl_options = {"REGISTER", "UNDO"}
+
+    action: EnumProperty(
+        name="Action",
+        items=[
+            ("HIDE", "Assign Invisible Faces", "Hide selected faces non-destructively via MASK modifier"),
+            ("REVEAL", "Reveal Invisible Faces", "Restore hidden invisible faces"),
+        ],
+        default="HIDE",
+    )
+    group_name: StringProperty(name="Vertex Group", default="MayaInvisibleFaces")
+
+    @classmethod
+    def poll(cls, context):
+        return _has_selected_or_active_mesh(context)
+
+    def execute(self, context):
+        if self.action == "HIDE":
+            if context.mode != "EDIT_MESH":
+                self.report({"WARNING"}, "Switch to Edit Mode and select faces to Assign Invisible Faces")
+                return {"CANCELLED"}
+
+            hidden_faces = 0
+            for obj in _collect_edit_meshes(context):
+                vg = obj.vertex_groups.get(self.group_name) or obj.vertex_groups.new(name=self.group_name)
+                bm = bmesh.from_edit_mesh(obj.data)
+                deform_layer = bm.verts.layers.deform.verify()
+                sel_faces = [f for f in bm.faces if f.select]
+                if not sel_faces:
+                    continue
+                for f in sel_faces:
+                    for v in f.verts:
+                        v[deform_layer][vg.index] = 1.0
+                bmesh.update_edit_mesh(obj.data, loop_triangles=False, destructive=False)
+
+                mod = obj.modifiers.get(self.group_name)
+                if mod is None or mod.type != "MASK":
+                    mod = obj.modifiers.new(name=self.group_name, type="MASK")
+                mod.mode = "VERTEX_GROUP"
+                mod.vertex_group = vg.name
+                mod.invert_vertex_group = True
+                mod.show_in_editmode = False
+                mod.show_viewport = True
+                mod.show_render = True
+                hidden_faces += len(sel_faces)
+
+            if hidden_faces == 0:
+                self.report({"WARNING"}, "Select faces to Assign Invisible Faces")
+                return {"CANCELLED"}
+            self.report(
+                {"INFO"},
+                f"Assigned {hidden_faces} invisible face(s) via non-destructive MASK modifier",
+            )
+            return {"FINISHED"}
+
+        revealed = 0
+        if context.mode == "EDIT_MESH":
+            for obj in _collect_edit_meshes(context):
+                vg = obj.vertex_groups.get(self.group_name)
+                if vg is None:
+                    continue
+                bm = bmesh.from_edit_mesh(obj.data)
+                deform_layer = bm.verts.layers.deform.active
+                sel_faces = [f for f in bm.faces if f.select]
+                if deform_layer is not None:
+                    target_verts = {v for f in sel_faces for v in f.verts} if sel_faces else list(bm.verts)
+                    for v in target_verts:
+                        if vg.index in v[deform_layer]:
+                            del v[deform_layer][vg.index]
+                    bmesh.update_edit_mesh(obj.data, loop_triangles=False, destructive=False)
+                    if not any(vg.index in v[deform_layer] for v in bm.verts):
+                        mod = obj.modifiers.get(self.group_name)
+                        if mod is not None and mod.type == "MASK":
+                            obj.modifiers.remove(mod)
+                        obj.vertex_groups.remove(vg)
+                revealed += 1
+        else:
+            meshes = [
+                o for o in (getattr(context, "selected_objects", ()) or ()) if o is not None and o.type == "MESH"
+            ]
+            if not meshes and context.active_object is not None and context.active_object.type == "MESH":
+                meshes = [context.active_object]
+            for obj in meshes:
+                mod = obj.modifiers.get(self.group_name)
+                if mod is not None and mod.type == "MASK":
+                    obj.modifiers.remove(mod)
+                    revealed += 1
+                vg = obj.vertex_groups.get(self.group_name)
+                if vg is not None:
+                    obj.vertex_groups.remove(vg)
+                    revealed += 1
+
+        if revealed == 0:
+            self.report({"INFO"}, "No invisible faces found")
+        else:
+            self.report({"INFO"}, "Revealed invisible faces")
+        return {"FINISHED"}
+
+
+class MAYA_UX_OT_extract_faces(bpy.types.Operator):
+    """Detach selected faces into a new object or split within mesh (Maya Extract Faces)."""
+
+    bl_idname = "maya_ux.extract_faces"
+    bl_label = "Extract Faces"
+    bl_options = {"REGISTER", "UNDO"}
+
+    separate: BoolProperty(
+        name="Separate Extracted Faces",
+        description="Separate extracted faces into a new Object (Maya default)",
+        default=True,
+    )
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "EDIT_MESH"
+
+    def execute(self, context):
+        has_faces = any(
+            any(f.select for f in bmesh.from_edit_mesh(obj.data).faces)
+            for obj in _collect_edit_meshes(context)
+        )
+        if not has_faces:
+            self.report({"WARNING"}, "Select faces to Extract")
+            return {"CANCELLED"}
+
+        if self.separate:
+            res = bpy.ops.mesh.separate(type="SELECTED")
+            self.report({"INFO"}, "Extracted faces into new object")
+        else:
+            res = bpy.ops.mesh.split()
+            self.report({"INFO"}, "Extracted (split) faces within mesh")
+        return res
+
+
+class MAYA_UX_OT_duplicate_faces(bpy.types.Operator):
+    """Duplicate selected faces into a new object or within mesh (Maya Duplicate Face)."""
+
+    bl_idname = "maya_ux.duplicate_faces"
+    bl_label = "Duplicate Face"
+    bl_options = {"REGISTER", "UNDO"}
+
+    separate: BoolProperty(
+        name="Separate Duplicated Faces",
+        description="Separate duplicated faces into a new Object (Maya default)",
+        default=True,
+    )
+    offset: FloatProperty(name="Normal Offset", default=0.0, min=-10.0, max=10.0)
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "EDIT_MESH"
+
+    def execute(self, context):
+        has_faces = any(
+            any(f.select for f in bmesh.from_edit_mesh(obj.data).faces)
+            for obj in _collect_edit_meshes(context)
+        )
+        if not has_faces:
+            self.report({"WARNING"}, "Select faces to Duplicate")
+            return {"CANCELLED"}
+
+        res = bpy.ops.mesh.duplicate()
+        if abs(self.offset) > 1e-6:
+            for obj in _collect_edit_meshes(context):
+                bm = bmesh.from_edit_mesh(obj.data)
+                bm.normal_update()
+                for v in bm.verts:
+                    if v.select and v.normal.length > 1e-8:
+                        v.co += v.normal.normalized() * self.offset
+                bmesh.update_edit_mesh(obj.data, loop_triangles=False, destructive=False)
+
+        if self.separate:
+            res = bpy.ops.mesh.separate(type="SELECTED")
+            self.report({"INFO"}, "Duplicated faces into new object")
+        else:
+            self.report({"INFO"}, "Duplicated faces within mesh")
+        return res
+
+
 CLASSES = (
     MAYA_UX_OT_sculpt_tool,
     MAYA_UX_OT_fill_holes,
@@ -1267,6 +1798,13 @@ CLASSES = (
     MAYA_UX_OT_cleanup_mesh,
     MAYA_UX_OT_project_curve_on_mesh,
     MAYA_UX_OT_split_mesh_with_curve,
+    MAYA_UX_OT_apply_vertex_color,
+    MAYA_UX_OT_spin_edge,
+    MAYA_UX_OT_edit_edge_flow,
+    MAYA_UX_OT_wedge_face,
+    MAYA_UX_OT_assign_invisible_faces,
+    MAYA_UX_OT_extract_faces,
+    MAYA_UX_OT_duplicate_faces,
 )
 
 

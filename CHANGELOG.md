@@ -2,6 +2,14 @@
 
 All notable changes to **Maya UX Pro** are documented in this file.
 
+## [2.10.0] - 2026-11-28
+### Added
+- **Maya Component-Specific Marking Menus (Vertex / Edge / Face `Shift+RMB`, `ops_poly_tools.py`, `menus.py`)**:
+  - Split `VIEW3D_MT_maya_modeling_pie` (`Shift+RMB`) inside `EDIT_MESH` by `mesh_select_mode` to mirror Autodesk Maya's component marking menus cleanly across **Vertex Mode**, **Edge Mode**, **Face Mode**, and **Multi-Component Mode** (27/27 Maya component commands covered):
+    - **Vertex Mode**: `Chamfer Vertex` (`mesh.bevel` Vertices), `Average Vertices` (`mesh.vertices_smooth`), `Apply Color...` (`maya_ux.apply_vertex_color` RGBA dialog writing `BYTE_COLOR` `CORNER` attributes), `Extrude`, `Merge Vertices`, `Target Weld`, `Connect Tool`, `Delete Vertices`, `Multi-Cut`, `Append Poly`, `Cleanup...`, `Fill Hole`, `Mapping (UV)`, `Polygon Display`.
+    - **Edge Mode**: `Bevel Edge`, `Extrude Edge`, `Insert Edge Loop`, `Offset Edge Loop`, `Slide Edge Tool` (`transform.edge_slide`), `Flip/Spin Edge` (`maya_ux.spin_edge`), `Edit Edge Flow` (`maya_ux.edit_edge_flow` Catmull-Rom curvature interpolation), `Target Weld`, `Add Divisions`, `Bridge`, `Fill Hole`, `Soften/Harden`, `Crease Tool`, `Multi-Cut`, `Connect Tool`, `Polygon Display`.
+    - **Face Mode**: `Bevel Face`, `Extrude Face`, `Smooth Faces`, `Poke Face` (`mesh.poke`), `Wedge Face` (`maya_ux.wedge_face` `bmesh.ops.spin` around active/indexed hinge edge), `Extract Faces` (`maya_ux.extract_faces`, separates to new object by default), `Duplicate Face` (`maya_ux.duplicate_faces`, separates to new object by default with optional Normal Offset), `Reduce Faces` (`maya_ux.reduce_mesh` Edit Mode `mesh.decimate`), `Target Weld`, `Add Divisions`, `Triangulate`, `Quadrangulate`, `Bridge Faces`, `Invisible Faces` submenu (`Assign` / `Reveal Invisible Faces` via non-destructive `MASK` modifier on `MayaInvisibleFaces`), `Mapping (UV)`, `Polygon Display`.
+
 ## [2.9.1] - 2026-11-28
 ### Added
 - **Maya Polygon Tools Marking Menu Phase 2 — Complete 26/26 Parity (`ops_poly_tools.py`, `menus.py`)**:

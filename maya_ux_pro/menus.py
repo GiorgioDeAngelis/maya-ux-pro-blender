@@ -185,8 +185,28 @@ class VIEW3D_MT_maya_poly_display(bpy.types.Menu):
             layout.operator("maya_ux.toggle_wireframe_on_shaded", text="Wireframe on Shaded", icon="SHADING_WIRE")
 
 
+class VIEW3D_MT_maya_invisible_faces(bpy.types.Menu):
+    """Cascade submenu for Maya Assign / Reveal Invisible Faces."""
+
+    bl_idname = "VIEW3D_MT_maya_invisible_faces"
+    bl_label = "Invisible Faces"
+
+    def draw(self, context):
+        layout = self.layout
+        layout.operator(
+            "maya_ux.assign_invisible_faces",
+            text="Assign Invisible Faces",
+            icon="HIDE_ON",
+        ).action = "HIDE"
+        layout.operator(
+            "maya_ux.assign_invisible_faces",
+            text="Reveal Invisible Faces",
+            icon="HIDE_OFF",
+        ).action = "REVEAL"
+
+
 class VIEW3D_MT_maya_modeling_pie(bpy.types.Menu):
-    """Maya Shift+RMB 3-Context Modeling Marking Menu (Edit Mesh / Object Mesh / Empty Scene)."""
+    """Maya Shift+RMB Context-Sensitive Marking Menu (Vertex / Edge / Face / Multi / Object Mesh / Empty)."""
 
     bl_idname = "VIEW3D_MT_maya_modeling_pie"
     bl_label = "Maya Modeling Marking Menu"
@@ -195,7 +215,91 @@ class VIEW3D_MT_maya_modeling_pie(bpy.types.Menu):
         pie = self.layout.menu_pie()
 
         if context.mode == "EDIT_MESH":
-            # 7 1-line radial slots (W, E, _, N, NW, NE, SW, SE) + South column box
+            sel_mode = tuple(bool(x) for x in context.tool_settings.mesh_select_mode)
+
+            # Vertex Marking Menu
+            if sel_mode == (True, False, False):
+                pie.operator("mesh.bevel", text="Chamfer Vertex", icon="MOD_BEVEL").affect = "VERTICES"
+                pie.operator("maya_ux.maya_extrude", text="Extrude (Maya)", icon="VERTEXSEL")
+
+                col = pie.column()
+                col.ui_units_x = 15.0
+                col.operator("maya_ux.smart_delete", text="Delete Vertices", icon="X")
+                col.separator()
+                sp = col.box().split(factor=0.5, align=True)
+                c1 = sp.column(align=True)
+                c2 = sp.column(align=True)
+                c1.operator("maya_ux.multi_cut", text="Multi-Cut", icon="SCULPTMODE_HLT")
+                c1.operator("maya_ux.append_polygon", text="Append Poly", icon="MOD_BUILD")
+                c1.operator("maya_ux.cleanup_mesh", text="Cleanup...", icon="BRUSH_DATA")
+                c2.operator("maya_ux.fill_holes", text="Fill Hole", icon="MESH_CIRCLE")
+                c2.menu("VIEW3D_MT_maya_uv_mapping", text="Mapping (UV)", icon="UV")
+                c2.menu("VIEW3D_MT_maya_poly_display", text="Polygon Display", icon="HIDE_OFF")
+
+                pie.operator("mesh.vertices_smooth", text="Average Vertices", icon="MOD_SMOOTH")
+                pie.operator("wm.call_menu", text="Merge Vertices", icon="SNAP_VERTEX").name = "VIEW3D_MT_edit_mesh_merge"
+                pie.operator("maya_ux.target_weld", text="Target Weld", icon="AUTOMERGE_ON")
+                pie.operator("maya_ux.apply_vertex_color", text="Apply Color...", icon="COLOR")
+                pie.operator("maya_ux.connect_components", text="Connect Tool", icon="MOD_EDGESPLIT")
+                return
+
+            # Edge Marking Menu
+            if sel_mode == (False, True, False):
+                pie.operator("mesh.bevel", text="Bevel Edge", icon="MOD_BEVEL").affect = "EDGES"
+                pie.operator("maya_ux.maya_extrude", text="Extrude Edge", icon="EDGESEL")
+
+                col = pie.column()
+                col.ui_units_x = 15.0
+                col.operator("maya_ux.target_weld", text="Target Weld", icon="AUTOMERGE_ON")
+                col.separator()
+                sp = col.box().split(factor=0.5, align=True)
+                c1 = sp.column(align=True)
+                c2 = sp.column(align=True)
+                c1.operator("maya_ux.add_divisions", text="Add Divisions", icon="MESH_GRID")
+                c1.operator("mesh.bridge_edge_loops", text="Bridge", icon="MOD_SOLIDIFY")
+                c1.operator("maya_ux.fill_holes", text="Fill Hole", icon="MESH_CIRCLE")
+                c1.menu("VIEW3D_MT_maya_soften_harden", text="Soften/Harden", icon="SHADING_RENDERED")
+                c2.operator("maya_ux.crease_tool", text="Crease Tool", icon="EDGESEL")
+                c2.operator("maya_ux.multi_cut", text="Multi-Cut", icon="SCULPTMODE_HLT")
+                c2.operator("maya_ux.connect_components", text="Connect Tool", icon="MOD_EDGESPLIT")
+                c2.menu("VIEW3D_MT_maya_poly_display", text="Polygon Display", icon="HIDE_OFF")
+
+                pie.operator("maya_ux.insert_edge_loop", text="Insert Edge Loop", icon="MOD_MULTIRES")
+                pie.operator("maya_ux.offset_edge_loop", text="Offset Edge Loop", icon="MOD_MULTIRES")
+                pie.operator("transform.edge_slide", text="Slide Edge Tool", icon="ARROW_LEFTRIGHT")
+                pie.operator("maya_ux.spin_edge", text="Flip/Spin Edge", icon="FILE_REFRESH")
+                pie.operator("maya_ux.edit_edge_flow", text="Edit Edge Flow", icon="SMOOTHCURVE")
+                return
+
+            # Face Marking Menu
+            if sel_mode == (False, False, True):
+                pie.operator("mesh.bevel", text="Bevel Face", icon="MOD_BEVEL").affect = "EDGES"
+                pie.operator("maya_ux.maya_extrude", text="Extrude Face", icon="FACESEL")
+
+                col = pie.column()
+                col.ui_units_x = 15.0
+                col.operator("maya_ux.target_weld", text="Target Weld", icon="AUTOMERGE_ON")
+                col.separator()
+                sp = col.box().split(factor=0.5, align=True)
+                c1 = sp.column(align=True)
+                c2 = sp.column(align=True)
+                c1.operator("maya_ux.add_divisions", text="Add Divisions", icon="MESH_GRID")
+                c1.operator("maya_ux.triangulate_faces", text="Triangulate", icon="MOD_TRIANGULATE")
+                c1.operator("maya_ux.quadrangulate_faces", text="Quadrangulate", icon="MESH_PLANE")
+                c1.operator("maya_ux.reduce_mesh", text="Reduce Faces", icon="MOD_DECIM")
+                c2.operator("mesh.bridge_edge_loops", text="Bridge Faces", icon="MOD_SOLIDIFY")
+                c2.menu("VIEW3D_MT_maya_invisible_faces", text="Invisible Faces", icon="HIDE_ON")
+                c2.menu("VIEW3D_MT_maya_uv_mapping", text="Mapping (UV)", icon="UV")
+                c2.menu("VIEW3D_MT_maya_poly_display", text="Polygon Display", icon="HIDE_OFF")
+
+                pie.operator("maya_ux.smooth_mesh", text="Smooth Faces", icon="MOD_SUBSURF")
+                pie.operator("mesh.poke", text="Poke Face", icon="MESH_ICOSPHERE")
+                pie.operator("maya_ux.wedge_face", text="Wedge Face", icon="MOD_SCREW")
+                pie.operator("maya_ux.extract_faces", text="Extract Faces", icon="UNLINKED")
+                pie.operator("maya_ux.duplicate_faces", text="Duplicate Face", icon="DUPLICATE")
+                return
+
+            # Multi-Component Mode: unified Edit Mesh menu
             pie.operator("mesh.bevel", text="Bevel", icon="MOD_BEVEL")
             pie.operator("maya_ux.maya_extrude", text="Extrude (Maya)", icon="FACESEL")
 
@@ -210,11 +314,13 @@ class VIEW3D_MT_maya_modeling_pie(bpy.types.Menu):
             c1.operator("maya_ux.offset_edge_loop", text="Offset Loop", icon="MOD_MULTIRES")
             c1.operator("maya_ux.fill_holes", text="Fill Holes", icon="MESH_CIRCLE")
             c1.operator("maya_ux.triangulate_faces", text="Triangulate", icon="MOD_TRIANGULATE")
+            c1.operator("maya_ux.edit_edge_flow", text="Edit Edge Flow", icon="SMOOTHCURVE")
             c1.operator("mesh.vertices_smooth", text="Smooth Vertices", icon="MOD_SMOOTH")
             c1.menu("VIEW3D_MT_maya_soften_harden", text="Soften/Harden", icon="SHADING_RENDERED")
             c1.menu("VIEW3D_MT_maya_booleans", text="Booleans", icon="MOD_BOOLEAN")
 
             c2.operator("maya_ux.smooth_mesh", text="Smooth", icon="MOD_SUBSURF")
+            c2.operator("maya_ux.wedge_face", text="Wedge Face", icon="MOD_SCREW")
             c2.operator("maya_ux.crease_tool", text="Crease Tool", icon="EDGESEL")
             c2.operator("maya_ux.append_polygon", text="Append Poly", icon="MOD_BUILD")
             c2.operator("maya_ux.quadrangulate_faces", text="Quadrangulate", icon="MESH_PLANE")
@@ -362,6 +468,7 @@ CLASSES = (
     VIEW3D_MT_maya_uv_mapping,
     VIEW3D_MT_maya_curve_mesh,
     VIEW3D_MT_maya_poly_display,
+    VIEW3D_MT_maya_invisible_faces,
     VIEW3D_MT_maya_component_pie,
     VIEW3D_MT_maya_modeling_pie,
     VIEW3D_MT_maya_view_pie,
