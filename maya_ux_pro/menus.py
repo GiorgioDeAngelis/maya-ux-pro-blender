@@ -40,6 +40,12 @@ class VIEW3D_MT_maya_component_pie(bpy.types.Menu):
             box.operator("maya_ux.smooth_mesh", text="Smooth", icon="MOD_SUBSURF")
             box.separator()
             box.operator("view3d.view_selected", text="Frame Selected (F)", icon="ZOOM_SELECTED")
+            box.separator()
+            box.operator(
+                "maya_ux.hypershade_isolate_object_shaders",
+                text="Isolate Object Shader (Hypershade)",
+                icon="MATERIAL",
+            )
 
         # N: Edge
         op = pie.operator("maya_ux.component_mode", text="Edge", icon="EDGESEL")

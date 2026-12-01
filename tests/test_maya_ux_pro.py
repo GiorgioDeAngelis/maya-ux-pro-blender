@@ -3198,6 +3198,133 @@ def test_maya_hypershade_phase2():
     print("[PASS] maya_hypershade_phase2")
 
 
+def test_maya_hypershade_scene_graph_and_context_menu():
+    from types import SimpleNamespace
+    from maya_ux_pro import ui_hypershade
+
+    # 1. Multiple materials all stay visible simultaneously in __MayaHypershade_SceneGraph__
+    cube = _reset_scene()
+    bpy.context.scene.maya_hypershade.auto_assign = False
+    assert bpy.ops.maya_ux.hypershade_create_material(preset="LAMBERT1", unique=True) == {"FINISHED"}
+    m_lambert = bpy.data.materials[bpy.context.scene.maya_hypershade.selected_material]
+    assert bpy.ops.maya_ux.hypershade_create_material(preset="BLINN1", unique=True) == {"FINISHED"}
+    m_blinn = bpy.data.materials[bpy.context.scene.maya_hypershade.selected_material]
+    assert bpy.ops.maya_ux.hypershade_create_material(preset="PHONG", unique=True) == {"FINISHED"}
+    m_phong = bpy.data.materials[bpy.context.scene.maya_hypershade.selected_material]
+
+    ov = bpy.data.node_groups.get(ui_hypershade.HYPERSHADE_OVERVIEW_TREE_NAME)
+    assert ov is not None and ov.bl_idname == "ShaderNodeTree"
+    root_mats = {n.get("maya_hs_material") for n in ov.nodes if n.get("maya_hs_is_root_frame", False)}
+    for m in (m_lambert, m_blinn, m_phong):
+        assert m.name in root_mats, f"Missing material frame for {m.name}"
+        m_nodes = [n for n in ov.nodes if not n.get("maya_hs_is_root_frame", False) and n.get("maya_hs_material") == m.name]
+        assert len(m_nodes) >= 2
+
+    # 2. Isolate Selected Object Shader (single material on Cube)
+    bpy.ops.mesh.primitive_uv_sphere_add(location=(4.0, 0.0, 0.0))
+    sphere = bpy.context.active_object
+    cube.data.materials.clear()
+    cube.data.materials.append(m_blinn)
+    sphere.data.materials.clear()
+    sphere.data.materials.append(m_phong)
+
+    bpy.ops.object.select_all(action="DESELECT")
+    cube.select_set(True)
+    bpy.context.view_layer.objects.active = cube
+    assert bpy.ops.maya_ux.hypershade_isolate_object_shaders() == {"FINISHED"}
+    hs = bpy.context.scene.maya_hypershade
+    assert hs.graph_mode == "ISOLATE_OBJECT"
+    assert hs.isolated_materials == m_blinn.name
+
+    # 3. Isolate Object with 2 materials -> overview shows only those 2 frames
+    cube.data.materials.append(m_phong)
+    assert bpy.ops.maya_ux.hypershade_isolate_object_shaders() == {"FINISHED"}
+    iso_mats = {n.get("maya_hs_material") for n in ov.nodes if n.get("maya_hs_is_root_frame", False)}
+    assert iso_mats == {m_blinn.name, m_phong.name}
+    assert m_lambert.name not in iso_mats
+
+    # 4. Select Objects with Material & Show All Scene Shaders when deselected
+    cube.data.materials.clear()
+    cube.data.materials.append(m_blinn)
+    assert bpy.ops.maya_ux.hypershade_select_objects(material_name=m_phong.name) == {"FINISHED"}
+    assert sphere.select_get() is True and cube.select_get() is False
+
+    bpy.ops.object.select_all(action="DESELECT")
+    assert bpy.ops.maya_ux.hypershade_show_all_materials() == {"FINISHED"}
+    assert hs.graph_mode == "ALL"
+    all_mats = {n.get("maya_hs_material") for n in ov.nodes if n.get("maya_hs_is_root_frame", False)}
+    assert {m_lambert.name, m_blinn.name, m_phong.name}.issubset(all_mats)
+
+    # 5. Live two-way sync: overview <-> real material node_tree
+    ov_blinn_bsdf = next(
+        n for n in ov.nodes
+        if n.get("maya_hs_material") == m_blinn.name and n.type == "BSDF_PRINCIPLED"
+    )
+    ov_blinn_bsdf.inputs["Base Color"].default_value = (0.9, 0.2, 0.1, 1.0)
+    ui_hypershade._sync_hypershade_live_changes(bpy.context.scene)
+    real_blinn_bsdf = next(n for n in m_blinn.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    bc = tuple(real_blinn_bsdf.inputs["Base Color"].default_value)
+    assert abs(bc[0] - 0.9) < 1e-4 and abs(bc[1] - 0.2) < 1e-4 and abs(bc[2] - 0.1) < 1e-4
+
+    real_blinn_bsdf.inputs["Roughness"].default_value = 0.77
+    ui_hypershade._sync_hypershade_live_changes(bpy.context.scene)
+    assert abs(ov_blinn_bsdf.inputs["Roughness"].default_value - 0.77) < 1e-4
+
+    # 6. RMB context menu draw coverage across all 3 states
+    menu_ops = []
+
+    class _MockCtxMenuLayout:
+        def operator(self, op_id, text="", icon="NONE"):
+            op_obj = SimpleNamespace(material_name="")
+            menu_ops.append((op_id, text, op_obj))
+            return op_obj
+
+        def separator(self):
+            menu_ops.append(("__SEP__", "", None))
+
+    fake_space = SimpleNamespace(type="NODE_EDITOR", tree_type="ShaderNodeTree", node_tree=ov, id=None)
+
+    # State A: Object selected
+    menu_ops.clear()
+    cube.select_set(True)
+    ctx_a = SimpleNamespace(
+        scene=bpy.context.scene,
+        view_layer=bpy.context.view_layer,
+        space_data=fake_space,
+        active_node=None,
+        selected_nodes=[],
+    )
+    ui_hypershade.draw_hypershade_node_context_menu(SimpleNamespace(layout=_MockCtxMenuLayout()), ctx_a)
+    assert any(op == "maya_ux.hypershade_isolate_object_shaders" for op, _t, _o in menu_ops)
+
+    # State B: Shader node selected
+    menu_ops.clear()
+    ctx_b = SimpleNamespace(
+        scene=bpy.context.scene,
+        view_layer=bpy.context.view_layer,
+        space_data=fake_space,
+        active_node=ov_blinn_bsdf,
+        selected_nodes=[ov_blinn_bsdf],
+    )
+    ui_hypershade.draw_hypershade_node_context_menu(SimpleNamespace(layout=_MockCtxMenuLayout()), ctx_b)
+    sel_entries = [(t, o) for op, t, o in menu_ops if op == "maya_ux.hypershade_select_objects"]
+    assert sel_entries and sel_entries[0][1].material_name == m_blinn.name
+
+    # State C: No object selected -> Show All Scene Shaders
+    menu_ops.clear()
+    bpy.ops.object.select_all(action="DESELECT")
+    ctx_c = SimpleNamespace(
+        scene=bpy.context.scene,
+        view_layer=bpy.context.view_layer,
+        space_data=fake_space,
+        active_node=None,
+        selected_nodes=[],
+    )
+    ui_hypershade.draw_hypershade_node_context_menu(SimpleNamespace(layout=_MockCtxMenuLayout()), ctx_c)
+    assert any(op == "maya_ux.hypershade_show_all_materials" for op, _t, _o in menu_ops)
+    print("[PASS] maya_hypershade_scene_graph_and_context_menu")
+
+
 if __name__ == "__main__":
     test_registration_and_keymap_safety()
     test_setup_manager_roundtrip()
@@ -3212,6 +3339,7 @@ if __name__ == "__main__":
     test_maya_uv_marking_menus_phase2()
     test_maya_hypershade_phase1()
     test_maya_hypershade_phase2()
+    test_maya_hypershade_scene_graph_and_context_menu()
     test_maya_selection_wireframe_on_shaded()
     test_selection_pickwalk_soft_and_delete()
     test_viewport_hide_bg_increment_save_and_cam_history()
