@@ -399,9 +399,9 @@ class MAYA_UX_OT_hotbox_popup(bpy.types.Operator):
         rs.operator("maya_ux.smooth_preview", text="2 Cage").level = 2
         rs.operator("maya_ux.smooth_preview", text="3 Smooth").level = 3
         rsh = ecol.row(align=True)
-        rsh.operator("object.shade_smooth", text="Smooth", icon="SHADING_RENDERED")
-        rsh.operator("object.shade_auto_smooth", text="Auto Smooth", icon="MOD_SMOOTH")
-        rsh.operator("object.shade_flat", text="Flat", icon="SHADING_SOLID")
+        rsh.operator("maya_ux.soften_harden_edges", text="Smooth", icon="SHADING_RENDERED").action = "SOFTEN"
+        rsh.operator("maya_ux.soften_harden_edges", text="Auto Smooth", icon="MOD_SMOOTH").action = "AUTO"
+        rsh.operator("maya_ux.soften_harden_edges", text="Flat", icon="SHADING_SOLID").action = "HARDEN"
         ecol.separator()
         rl = ecol.row(align=True)
         rl.operator("maya_ux.assign_maya_material", text="Lambert1").preset = "LAMBERT1"

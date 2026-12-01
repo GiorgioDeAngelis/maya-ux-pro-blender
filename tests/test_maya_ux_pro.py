@@ -1469,23 +1469,19 @@ def test_maya_spacebar_and_hotbox():
     fake_hotbox = SimpleNamespace(layout=_MockLayout())
     ops_hotbox.MAYA_UX_OT_hotbox_popup.draw(fake_hotbox, bpy.context)
     assert len(drawn_ops) >= 30, f"Expected >= 30 Hotbox buttons, got {len(drawn_ops)}"
-    assert "object.shade_smooth" in drawn_ops
-    assert "object.shade_auto_smooth" in drawn_ops
-    assert "object.shade_flat" in drawn_ops
+    assert "maya_ux.soften_harden_edges" in drawn_ops
     assert "maya_ux.add_divisions" in drawn_ops
     assert "maya_ux.smooth_mesh" in drawn_ops
     assert bpy.ops.maya_ux.create_maya_workspace(workspace_name="Maya Pro") == {"FINISHED"}
 
-    # 7b. Object Mode RMB Marking Menu exposes Shade Smooth, Shade Auto Smooth, Shade Flat, Add Divisions, Smooth, and Frame Selected
+    # 7b. Object Mode RMB Marking Menu exposes Soften/Harden (Shade Smooth/Auto/Flat), Add Divisions, Smooth, and Frame Selected
     from maya_ux_pro import menus
 
     cube = _reset_scene()
     drawn_ops.clear()
     fake_pie = SimpleNamespace(layout=_MockLayout())
     menus.VIEW3D_MT_maya_component_pie.draw(fake_pie, bpy.context)
-    assert "object.shade_smooth" in drawn_ops
-    assert "object.shade_auto_smooth" in drawn_ops
-    assert "object.shade_flat" in drawn_ops
+    assert "maya_ux.soften_harden_edges" in drawn_ops
     assert "maya_ux.add_divisions" in drawn_ops
     assert "maya_ux.smooth_mesh" in drawn_ops
     assert "view3d.view_selected" in drawn_ops
@@ -3325,6 +3321,144 @@ def test_maya_hypershade_scene_graph_and_context_menu():
     print("[PASS] maya_hypershade_scene_graph_and_context_menu")
 
 
+def test_maya_lock_unlock_normals():
+    from types import SimpleNamespace
+    from maya_ux_pro import menus
+
+    # 1. Multi-object LOCK preserves flat Cube normals even across shade_smooth()
+    cube = _reset_scene()
+    bpy.ops.mesh.primitive_uv_sphere_add(location=(3.0, 0.0, 0.0))
+    sphere = bpy.context.active_object
+    cube.select_set(True)
+    sphere.select_set(True)
+    bpy.context.view_layer.objects.active = cube
+
+    assert cube.data.has_custom_normals is False and sphere.data.has_custom_normals is False
+    n_cube_before = tuple(round(x, 4) for x in cube.data.corner_normals[0].vector)
+
+    assert bpy.ops.maya_ux.lock_unlock_normals(action="LOCK") == {"FINISHED"}
+    assert cube.data.has_custom_normals is True and sphere.data.has_custom_normals is True
+
+    bpy.ops.object.shade_smooth()
+    n_cube_locked = tuple(round(x, 4) for x in cube.data.corner_normals[0].vector)
+    assert n_cube_locked == n_cube_before
+
+    # 2. Custom tilted normals on smooth Sphere are restored by UNLOCK (Clear Custom Split Normals Data)
+    with bpy.context.temp_override(object=sphere, active_object=sphere):
+        bpy.ops.maya_ux.lock_unlock_normals(action="UNLOCK")
+    n_sphere_auto = tuple(round(x, 4) for x in sphere.data.corner_normals[0].vector)
+    sphere.data.normals_split_custom_set([(0.0, 0.0, 1.0)] * len(sphere.data.loops))
+    assert sphere.data.has_custom_normals is True
+    cn_tilted = tuple(sphere.data.corner_normals[0].vector)
+    assert abs(cn_tilted[0]) < 1e-3 and abs(cn_tilted[1]) < 1e-3 and abs(cn_tilted[2] - 1.0) < 1e-3
+
+    cube.select_set(True)
+    sphere.select_set(True)
+    assert bpy.ops.maya_ux.lock_unlock_normals(action="UNLOCK") == {"FINISHED"}
+    assert cube.data.has_custom_normals is False and sphere.data.has_custom_normals is False
+    cn_restored = tuple(sphere.data.corner_normals[0].vector)
+    assert all(abs(a - b) < 1e-3 for a, b in zip(cn_restored, n_sphere_auto))
+
+    # 3. LOCK blocks Soften/Harden on Smooth Sphere AND Flat Cube, then UNLOCK restores clean behavior
+    bpy.ops.object.select_all(action="DESELECT")
+    sphere.select_set(True)
+    bpy.context.view_layer.objects.active = sphere
+    assert bpy.ops.maya_ux.soften_harden_edges(action="SOFTEN") == {"FINISHED"}
+    n_sph_smooth = tuple(sphere.data.corner_normals[0].vector)
+    assert bpy.ops.maya_ux.lock_unlock_normals(action="LOCK") == {"FINISHED"}
+    assert sphere.data.has_custom_normals is True
+    assert bpy.ops.maya_ux.soften_harden_edges(action="HARDEN") == {"CANCELLED"}
+    n_sph_still = tuple(sphere.data.corner_normals[0].vector)
+    assert all(abs(a - b) < 1e-3 for a, b in zip(n_sph_still, n_sph_smooth))
+    assert bpy.ops.maya_ux.lock_unlock_normals(action="UNLOCK") == {"FINISHED"}
+    assert sphere.data.has_custom_normals is False
+    assert bpy.ops.maya_ux.soften_harden_edges(action="HARDEN") == {"FINISHED"}
+    assert all(not p.use_smooth for p in sphere.data.polygons)
+
+    # Flat Cube -> LOCK -> Soften blocked -> UNLOCK -> Soften succeeds cleanly with 0 leftover sharp edges
+    cube2 = _reset_scene()
+    assert all(not p.use_smooth for p in cube2.data.polygons)
+    assert bpy.ops.maya_ux.lock_unlock_normals(action="LOCK") == {"FINISHED"}
+    assert cube2.data.has_custom_normals is True
+    assert bpy.ops.maya_ux.soften_harden_edges(action="SOFTEN") == {"CANCELLED"}
+    assert tuple(round(x, 4) for x in cube2.data.corner_normals[0].vector) == (-1.0, 0.0, 0.0)
+    assert bpy.ops.maya_ux.lock_unlock_normals(action="UNLOCK") == {"FINISHED"}
+    assert cube2.data.has_custom_normals is False
+    assert sum(e.use_edge_sharp for e in cube2.data.edges) == 0
+    assert bpy.ops.maya_ux.soften_harden_edges(action="SOFTEN") == {"FINISHED"}
+    assert all(p.use_smooth for p in cube2.data.polygons)
+    cn_cube_smooth = tuple(round(abs(x), 3) for x in cube2.data.corner_normals[0].vector)
+    assert cn_cube_smooth == (0.577, 0.577, 0.577)
+
+    # 4. TOGGLE flips False -> True -> False
+    cube = cube2
+    bpy.ops.mesh.primitive_uv_sphere_add(location=(3.0, 0.0, 0.0))
+    sphere = bpy.context.active_object
+    cube.select_set(True)
+    sphere.select_set(True)
+    bpy.context.view_layer.objects.active = cube
+    assert bpy.ops.maya_ux.lock_unlock_normals(action="TOGGLE") == {"FINISHED"}
+    assert cube.data.has_custom_normals is True and sphere.data.has_custom_normals is True
+    assert bpy.ops.maya_ux.lock_unlock_normals(action="TOGGLE") == {"FINISHED"}
+    assert cube.data.has_custom_normals is False and sphere.data.has_custom_normals is False
+
+    # 5. Edit Mode roundtrip preserves EDIT_MESH
+    bpy.ops.object.select_all(action="DESELECT")
+    cube.select_set(True)
+    bpy.context.view_layer.objects.active = cube
+    bpy.ops.object.mode_set(mode="EDIT")
+    assert bpy.ops.maya_ux.lock_unlock_normals(action="LOCK") == {"FINISHED"}
+    assert bpy.context.mode == "EDIT_MESH" and cube.data.has_custom_normals is True
+    assert bpy.ops.maya_ux.lock_unlock_normals(action="UNLOCK") == {"FINISHED"}
+    assert bpy.context.mode == "EDIT_MESH" and cube.data.has_custom_normals is False
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # 5. Shift+RMB Object Marking Menu & VIEW3D_MT_maya_lock_normals submenu draw cleanly
+    assert hasattr(bpy.types, "VIEW3D_MT_maya_lock_normals")
+    drawn_menus = []
+    drawn_ops = []
+
+    class _MockPieLayout:
+        def menu_pie(self):
+            return self
+
+        def menu(self, menu_id, text="", icon="NONE"):
+            drawn_menus.append(menu_id)
+
+        def operator(self, op_id, text="", icon="NONE"):
+            op_obj = SimpleNamespace(action="UNLOCK", level=2)
+            drawn_ops.append((op_id, text, op_obj))
+            return op_obj
+
+        def label(self, text="", icon="NONE"):
+            pass
+
+        def separator(self):
+            pass
+
+        def column(self, align=False):
+            return self
+
+        def row(self, align=False):
+            return self
+
+        def box(self):
+            return self
+
+        def split(self, factor=0.5, align=False):
+            return self
+
+    mock_ctx = SimpleNamespace(mode="OBJECT", selected_objects=[cube], active_object=cube)
+    menus.VIEW3D_MT_maya_modeling_pie.draw(SimpleNamespace(layout=_MockPieLayout()), mock_ctx)
+    assert "VIEW3D_MT_maya_lock_normals" in drawn_menus
+
+    drawn_ops.clear()
+    menus.VIEW3D_MT_maya_lock_normals.draw(SimpleNamespace(layout=_MockPieLayout()), mock_ctx)
+    actions = [o.action for op_id, _t, o in drawn_ops if op_id == "maya_ux.lock_unlock_normals"]
+    assert set(actions) == {"UNLOCK", "LOCK", "TOGGLE"}
+    print("[PASS] maya_lock_unlock_normals")
+
+
 if __name__ == "__main__":
     test_registration_and_keymap_safety()
     test_setup_manager_roundtrip()
@@ -3335,6 +3469,7 @@ if __name__ == "__main__":
     test_maya_poly_tools_phase1()
     test_maya_poly_tools_phase2()
     test_maya_component_marking_menus()
+    test_maya_lock_unlock_normals()
     test_maya_uv_marking_menus_phase1()
     test_maya_uv_marking_menus_phase2()
     test_maya_hypershade_phase1()

@@ -303,8 +303,16 @@ class MAYA_UX_OT_soften_harden_edges(bpy.types.Operator):
 
     def execute(self, context):
         if context.mode == "EDIT_MESH":
+            edit_objs = _collect_edit_meshes(context)
+            locked = [o for o in edit_objs if o.data is not None and o.data.has_custom_normals]
+            unlocked = [o for o in edit_objs if o.data is not None and not o.data.has_custom_normals]
+            if not unlocked:
+                names = ", ".join(o.name for o in locked[:3])
+                self.report({"WARNING"}, f"Normals are Locked on {names} — Unlock Normals first")
+                return {"CANCELLED"}
+
             touched = 0
-            for obj in _collect_edit_meshes(context):
+            for obj in unlocked:
                 bm = bmesh.from_edit_mesh(obj.data)
                 sel_edges = [e for e in bm.edges if e.select]
                 sel_faces = [f for f in bm.faces if f.select]
@@ -336,18 +344,202 @@ class MAYA_UX_OT_soften_harden_edges(bpy.types.Operator):
                 bmesh.update_edit_mesh(obj.data, loop_triangles=False, destructive=False)
                 touched += len(target_edges)
 
-            self.report({"INFO"}, f"{self.action.title()} applied ({touched} edge(s))")
+            msg = f"{self.action.title()} applied ({touched} edge(s))"
+            if locked:
+                msg += f" — skipped {len(locked)} locked mesh(es)"
+            self.report({"INFO"}, msg)
             return {"FINISHED"}
 
         # Object Mode
-        if self.action == "SOFTEN":
-            return bpy.ops.object.shade_smooth()
-        if self.action == "HARDEN":
-            return bpy.ops.object.shade_flat()
-        try:
-            return bpy.ops.object.shade_auto_smooth(angle=self.angle)
-        except TypeError:
-            return bpy.ops.object.shade_auto_smooth()
+        candidates = [
+            o
+            for o in (getattr(context, "selected_objects", ()) or ())
+            if o is not None and o.type == "MESH"
+        ]
+        if not candidates:
+            active = getattr(context, "active_object", None)
+            if active is not None and active.type == "MESH":
+                candidates = [active]
+
+        locked = [o for o in candidates if o.data is not None and o.data.has_custom_normals]
+        unlocked = [o for o in candidates if o.data is not None and not o.data.has_custom_normals]
+        if not unlocked:
+            names = ", ".join(o.name for o in locked[:3])
+            self.report({"WARNING"}, f"Normals are Locked on {names} — Unlock Normals first")
+            return {"CANCELLED"}
+
+        def _apply_object_shade():
+            if self.action == "SOFTEN":
+                try:
+                    return bpy.ops.object.shade_smooth(keep_sharp_edges=False)
+                except TypeError:
+                    return bpy.ops.object.shade_smooth()
+            if self.action == "HARDEN":
+                try:
+                    return bpy.ops.object.shade_flat(keep_sharp_edges=False)
+                except TypeError:
+                    return bpy.ops.object.shade_flat()
+            try:
+                return bpy.ops.object.shade_auto_smooth(angle=self.angle)
+            except TypeError:
+                return bpy.ops.object.shade_auto_smooth()
+
+        if locked:
+            with context.temp_override(
+                selected_objects=unlocked,
+                selected_editable_objects=unlocked,
+                active_object=unlocked[0],
+                object=unlocked[0],
+            ):
+                res = _apply_object_shade()
+            self.report({"INFO"}, f"{self.action.title()} applied — skipped {len(locked)} locked mesh(es)")
+            return res
+        return _apply_object_shade()
+
+
+class MAYA_UX_OT_lock_unlock_normals(bpy.types.Operator):
+    """Lock current normals into Custom Split Normals Data or Unlock by clearing them (Maya Lock/Unlock Normals)."""
+
+    bl_idname = "maya_ux.lock_unlock_normals"
+    bl_label = "Lock / Unlock Normals"
+    bl_options = {"REGISTER", "UNDO"}
+
+    action: EnumProperty(
+        name="Action",
+        items=[
+            ("UNLOCK", "Unlock Normals", "Clear Custom Split Normals Data so normals recalculate automatically"),
+            ("LOCK", "Lock Normals", "Bake and lock current shading normals into Custom Split Normals Data"),
+            ("TOGGLE", "Toggle Lock / Unlock Normals", "Unlock if any selected mesh has custom normals, otherwise Lock"),
+        ],
+        default="UNLOCK",
+    )
+
+    @classmethod
+    def poll(cls, context):
+        return _has_selected_or_active_mesh(context)
+
+    def execute(self, context):
+        was_edit = context.mode == "EDIT_MESH"
+        if was_edit:
+            candidates = _collect_edit_meshes(context)
+            bpy.ops.object.mode_set(mode="OBJECT")
+        else:
+            candidates = [
+                o
+                for o in (getattr(context, "selected_objects", ()) or ())
+                if o is not None and o.type == "MESH"
+            ]
+            if not candidates:
+                active = getattr(context, "active_object", None)
+                if active is not None and active.type == "MESH":
+                    candidates = [active]
+
+        targets: list[bpy.types.Object] = []
+        seen_ptrs: set[int] = set()
+        for obj in candidates:
+            me = getattr(obj, "data", None)
+            if me is None:
+                continue
+            ptr = me.as_pointer()
+            if ptr not in seen_ptrs:
+                seen_ptrs.add(ptr)
+                targets.append(obj)
+
+        if not targets:
+            self.report({"WARNING"}, "Select at least one mesh object")
+            return {"CANCELLED"}
+
+        eff_action = self.action
+        if eff_action == "TOGGLE":
+            eff_action = "UNLOCK" if any(o.data.has_custom_normals for o in targets) else "LOCK"
+
+        changed = 0
+        if eff_action == "UNLOCK":
+            for obj in targets:
+                me = obj.data
+                if me.has_custom_normals:
+                    with context.temp_override(object=obj, active_object=obj):
+                        bpy.ops.mesh.customdata_custom_splitnormals_clear()
+
+                    added_sharp = me.get("_maya_lock_added_sharp", None)
+                    if added_sharp == "ALL":
+                        if len(me.edges) > 0:
+                            me.edges.foreach_set("use_edge_sharp", [False] * len(me.edges))
+                    elif added_sharp is not None and added_sharp != "NONE":
+                        try:
+                            n_edges = len(me.edges)
+                            for idx in added_sharp:
+                                if 0 <= idx < n_edges:
+                                    me.edges[idx].use_edge_sharp = False
+                        except Exception:
+                            pass
+                    if "_maya_lock_added_sharp" in me:
+                        del me["_maya_lock_added_sharp"]
+
+                    prev_smooth = me.get("_maya_lock_prev_smooth", None)
+                    if prev_smooth == "ALL_FLAT":
+                        if len(me.polygons) > 0:
+                            me.polygons.foreach_set("use_smooth", [False] * len(me.polygons))
+                    elif prev_smooth == "ALL_SMOOTH":
+                        if len(me.polygons) > 0:
+                            me.polygons.foreach_set("use_smooth", [True] * len(me.polygons))
+                    elif prev_smooth is not None:
+                        try:
+                            smooth_list = [bool(v) for v in prev_smooth]
+                            if len(smooth_list) == len(me.polygons) and len(me.polygons) > 0:
+                                me.polygons.foreach_set("use_smooth", smooth_list)
+                        except Exception:
+                            pass
+                    if "_maya_lock_prev_smooth" in me:
+                        del me["_maya_lock_prev_smooth"]
+
+                    me.update()
+                    changed += 1
+            if was_edit:
+                bpy.ops.object.mode_set(mode="EDIT")
+            if changed > 0:
+                self.report({"INFO"}, f"Unlocked normals (Cleared Custom Split Normals) on {changed} mesh(es)")
+            else:
+                self.report({"INFO"}, f"Normals already unlocked (no Custom Split Normals on {len(targets)} mesh(es))")
+            return {"FINISHED"}
+
+        # eff_action == "LOCK"
+        for obj in targets:
+            me = obj.data
+            if len(me.loops) == 0:
+                continue
+            cur = [tuple(cn.vector) for cn in me.corner_normals]
+
+            n_polys = len(me.polygons)
+            if n_polys > 0:
+                smooth_flags = [bool(p.use_smooth) for p in me.polygons]
+                if not any(smooth_flags):
+                    me["_maya_lock_prev_smooth"] = "ALL_FLAT"
+                elif all(smooth_flags):
+                    me["_maya_lock_prev_smooth"] = "ALL_SMOOTH"
+                elif n_polys <= 50000:
+                    me["_maya_lock_prev_smooth"] = [1 if v else 0 for v in smooth_flags]
+
+            prev_sharp = [bool(e.use_edge_sharp) for e in me.edges]
+            if n_polys > 0:
+                me.polygons.foreach_set("use_smooth", [True] * n_polys)
+            me.normals_split_custom_set(cur)
+
+            added_sharp = [i for i, e in enumerate(me.edges) if e.use_edge_sharp and not prev_sharp[i]]
+            if not added_sharp:
+                me["_maya_lock_added_sharp"] = "NONE"
+            elif len(added_sharp) == len(me.edges):
+                me["_maya_lock_added_sharp"] = "ALL"
+            elif len(added_sharp) <= 50000:
+                me["_maya_lock_added_sharp"] = added_sharp
+
+            me.update()
+            changed += 1
+
+        if was_edit:
+            bpy.ops.object.mode_set(mode="EDIT")
+        self.report({"INFO"}, f"Locked normals (Custom Split Normals) on {changed} mesh(es)")
+        return {"FINISHED"}
 
 
 class MAYA_UX_OT_offset_edge_loop(bpy.types.Operator):
@@ -1786,6 +1978,7 @@ CLASSES = (
     MAYA_UX_OT_insert_edge_loop,
     MAYA_UX_OT_append_polygon,
     MAYA_UX_OT_soften_harden_edges,
+    MAYA_UX_OT_lock_unlock_normals,
     MAYA_UX_OT_offset_edge_loop,
     MAYA_UX_OT_crease_tool,
     MAYA_UX_OT_triangulate_faces,

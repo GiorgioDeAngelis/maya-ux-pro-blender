@@ -32,9 +32,9 @@ class VIEW3D_MT_maya_component_pie(bpy.types.Menu):
             op.mode = "OBJECT"
             col.separator()
             box = col.box().column(align=True)
-            box.operator("object.shade_smooth", text="Shade Smooth", icon="SHADING_RENDERED")
-            box.operator("object.shade_auto_smooth", text="Shade Auto Smooth", icon="MOD_SMOOTH")
-            box.operator("object.shade_flat", text="Shade Flat", icon="SHADING_SOLID")
+            box.operator("maya_ux.soften_harden_edges", text="Shade Smooth", icon="SHADING_RENDERED").action = "SOFTEN"
+            box.operator("maya_ux.soften_harden_edges", text="Shade Auto Smooth", icon="MOD_SMOOTH").action = "AUTO"
+            box.operator("maya_ux.soften_harden_edges", text="Shade Flat", icon="SHADING_SOLID").action = "HARDEN"
             box.separator()
             box.operator("maya_ux.add_divisions", text="Add Divisions", icon="MESH_GRID")
             box.operator("maya_ux.smooth_mesh", text="Smooth", icon="MOD_SUBSURF")
@@ -84,6 +84,47 @@ class VIEW3D_MT_maya_soften_harden(bpy.types.Menu):
             "maya_ux.soften_harden_edges", text="Soften/Harden (Auto Angle)", icon="MOD_SMOOTH"
         ).action = "AUTO"
         layout.operator("maya_ux.soften_harden_edges", text="Harden Edge", icon="SHADING_SOLID").action = "HARDEN"
+
+
+class VIEW3D_MT_maya_lock_normals(bpy.types.Menu):
+    """Maya Lock / Unlock Normals submenu (Custom Split Normals Data)."""
+
+    bl_idname = "VIEW3D_MT_maya_lock_normals"
+    bl_label = "Lock / Unlock Normals"
+
+    def draw(self, context):
+        layout = self.layout
+        meshes = [
+            o.data
+            for o in (getattr(context, "selected_objects", ()) or ())
+            if o is not None and o.type == "MESH" and o.data is not None
+        ]
+        if not meshes:
+            active = getattr(context, "active_object", None)
+            if active is not None and active.type == "MESH" and active.data is not None:
+                meshes = [active.data]
+        is_locked = any(m.has_custom_normals for m in meshes)
+        if is_locked:
+            layout.label(text="Locked (Custom Split Normals)", icon="LOCKED")
+        else:
+            layout.label(text="Unlocked (Auto Normals)", icon="UNLOCKED")
+        layout.separator()
+        layout.operator(
+            "maya_ux.lock_unlock_normals",
+            text="Unlock Normals (Clear Custom Split)",
+            icon="UNLOCKED",
+        ).action = "UNLOCK"
+        layout.operator(
+            "maya_ux.lock_unlock_normals",
+            text="Lock Normals (Freeze Custom Split)",
+            icon="LOCKED",
+        ).action = "LOCK"
+        layout.separator()
+        layout.operator(
+            "maya_ux.lock_unlock_normals",
+            text="Toggle Lock / Unlock Normals",
+            icon="NORMALS_VERTEX_FACE",
+        ).action = "TOGGLE"
 
 
 class VIEW3D_MT_maya_primitives(bpy.types.Menu):
@@ -376,6 +417,7 @@ class VIEW3D_MT_maya_modeling_pie(bpy.types.Menu):
             c1.operator("maya_ux.reduce_mesh", text="Reduce", icon="MOD_DECIM")
             c1.operator("maya_ux.start_quad_draw", text="Quad Draw", icon="MOD_BUILD")
             c1.menu("VIEW3D_MT_maya_soften_harden", text="Soften/Harden", icon="SHADING_RENDERED")
+            c1.menu("VIEW3D_MT_maya_lock_normals", text="Lock/Unlock Normals", icon="NORMALS_VERTEX_FACE")
             c1.menu("VIEW3D_MT_maya_curve_mesh", text="Curve on Mesh", icon="CURVE_BEZCURVE")
             c1.menu("VIEW3D_MT_maya_object_history", text="Freeze / History", icon="FREEZE")
 
@@ -548,6 +590,7 @@ class IMAGE_MT_maya_uv_tools_pie(bpy.types.Menu):
 
 CLASSES = (
     VIEW3D_MT_maya_soften_harden,
+    VIEW3D_MT_maya_lock_normals,
     VIEW3D_MT_maya_primitives,
     VIEW3D_MT_maya_object_history,
     VIEW3D_MT_maya_booleans,
